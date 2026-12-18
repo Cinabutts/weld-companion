@@ -305,6 +305,39 @@
   }
   function rejectProposal(p) { p.status = 'rejected'; if (S.view && S.view.id === p.id) S.view = null; draw(); }
 
+  // Send the changed lines only to the Perchance AI helper chat (the user presses Send
+  // there; the helper then discusses accept/reject/modify with the user). Nothing is
+  // applied from here. Common prefix/suffix lines are trimmed, so unchanged panel
+  // content never enters the prompt.
+  function proposalHelperPrompt(p) {
+    const bl = norm(p.before).split('\n'), al = norm(p.after).split('\n');
+    let pre = 0; while (pre < bl.length && pre < al.length && bl[pre] === al[pre]) pre++;
+    let suf = 0; while (suf < bl.length - pre && suf < al.length - pre && bl[bl.length - 1 - suf] === al[al.length - 1 - suf]) suf++;
+    const removed = bl.slice(pre, bl.length - suf), added = al.slice(pre, al.length - suf);
+    const range = (start, count) => count ? ('lines ' + start + '-' + (start + count - 1)) : 'nothing';
+    const live = H.isEdit() ? H.live() : null;
+    const cur = live && p.slug === H.slug() ? (p.pane === 'html' ? live.html : live.dsl) : null;
+    const state = cur == null ? 'editor not open, freshness unknown' : D.proposalState(p, cur) === 'fresh' ? 'editor still matches the proposal base' : 'STALE: the editor changed since this proposal was made';
+    return [
+      'Review this change proposal with me before I accept or reject it in Weld. Give your recommendation first (accept as-is / discuss changes / reject), then the effects, risks, and any better alternative. Advice only - do not apply or edit anything.',
+      '',
+      'Proposal ' + (p.id || '') + ' from ' + (p.agent || 'agent') + ', generator "' + (p.slug || '') + '", ' + (p.pane === 'html' ? 'HTML' : 'lists') + ' panel. Editor state: ' + state + '.',
+      'Agent note: ' + (p.note || '(none)'),
+      '',
+      'Removed (' + range(pre + 1, removed.length) + '):',
+      removed.length ? removed.map(l => '- ' + l).join('\n') : '(nothing removed)',
+      '',
+      'Added (' + range(pre + 1, added.length) + '):',
+      added.length ? added.map(l => '+ ' + l).join('\n') : '(nothing added)'
+    ].join('\n');
+  }
+  function sendProposalToHelper(p) {
+    if (!p) return;
+    if (typeof H.openPerchanceAI !== 'function') return notice('The Perchance AI helper handoff is not available in this Weld build.');
+    try { H.openPerchanceAI(proposalHelperPrompt(p)); }
+    catch (e) { notice(e.message || String(e)); }
+  }
+
   // ------------------------------------------------------ GitHub agent hand-off
   function repoPaths() { const slug = H.slug(), r = H.gh.resolve(slug); return { slug, cfg: r.cfg, files: D.folderPaths(slug, { dslPath: r.cfg.dslPath, htmlPath: r.cfg.htmlPath }), r }; }
   function fetchText(url) { return new Promise((resolve, reject) => H.gh.fetch(url, (e, t) => (e ? reject(new Error(e)) : resolve(t)))); }
@@ -503,7 +536,7 @@
     card.appendChild(E('div', { class: 'wc-label', text: v.title }));
     v.panes.forEach(p => diffBlock(card, p[0], p[1], p[2]));
     const actions = [btn('\u2190 Back', () => { S.view = null; draw(); }, { mini: true })];
-    if (v.kind === 'proposal') { const p = S.proposals.find(x => x.id === v.id); if (p && p.status === 'pending') actions.push(btn('Apply to editor', () => acceptProposal(p), { accent: true }), btn('Reject', () => rejectProposal(p))); }
+    if (v.kind === 'proposal') { const p = S.proposals.find(x => x.id === v.id); if (p && p.status === 'pending') actions.push(btn('Apply to editor', () => acceptProposal(p), { accent: true }), btn('Send to helper', () => sendProposalToHelper(p), { mini: true, title: 'Put the changed lines into the Perchance AI helper chat so you can discuss accept/reject/modify there. Nothing is applied.' }), btn('Reject', () => rejectProposal(p))); }
     if (v.kind === 'folder') actions.push(btn('Apply folder copy to editor', applyFolder, { accent: true }), btn('Overwrite folder with editor', mirrorNow));
     row(card, actions); parent.appendChild(card); return true;
   }
