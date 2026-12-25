@@ -5,7 +5,7 @@
 // @supportURL   https://github.com/therealwestninja/weld-companion/issues
 // @downloadURL  https://raw.githubusercontent.com/therealwestninja/weld-companion/main/weld-companion.user.js
 // @updateURL    https://raw.githubusercontent.com/therealwestninja/weld-companion/main/weld-companion.user.js
-// @version      1.74.0
+// @version      1.75.0
 // @description  Quality-of-life upgrades for Perchance: favorites & recently-used, theme/reading comfort, save/copy/pin results, result history (undo-reroll), resizable inputs, generator folder management & CRUD, and an AI Helper you can edit or point at your own GPT (OpenAI / Anthropic / Google). All local, account-free. Companion to the Weld plugin suite; plus a federated Data Manager, an AICC pack (Lore Library, character round-trip, repair & recovery with quarantine), a Tools tab (AI Helper, character files), an Agents tab (in-browser, read-only assistants that investigate your generator with your own model), and a Library tab for readers (Scrapbook, chat story export, backup guardian) with night light in Comfort.
 // @author       therealwestninja
 // @match        https://perchance.org/*
@@ -56,7 +56,7 @@
 (function () {
   'use strict';
 
-  var WC_VERSION = '1.74.0';
+  var WC_VERSION = '1.75.0';
 
   // Top-frame only. With @noframes removed (so the Data Manager agent can run inside
   // generator sandbox frames), every existing module below must stay in the top frame.
@@ -64,14 +64,17 @@
 
   // ============================================================ A. storage + utils
   var NS = 'weldCompanion';
+  function gPrivateKey(key) { return /helperBrokerToken|helperBrokerSecret/i.test(String(key || '')); }
   function gget(key, dflt) {
+    if (gPrivateKey(key)) return dflt;
     try { var v = GM_getValue(NS + ':' + key, undefined); return v === undefined ? dflt : JSON.parse(v); }
     catch (e) { return dflt; }
   }
   function gset(key, val) {
+    if (gPrivateKey(key)) return false;
     try { GM_setValue(NS + ':' + key, JSON.stringify(val)); return true; } catch (e) { try { toast('Save failed — browser storage may be full'); } catch (_) {} return false; }
   }
-  function gdel(key) { try { GM_deleteValue(NS + ':' + key); } catch (e) {} }
+  function gdel(key) { if (gPrivateKey(key)) return; try { GM_deleteValue(NS + ':' + key); } catch (e) {} }
 
   function el(tag, attrs, children) {
     var n = document.createElement(tag);
@@ -1115,7 +1118,7 @@
 
   function isEditMode() { return /[?&]edit/.test(location.search) || !!dslView(); }
   function toast(msg, ms) {
-    var t = el('div', { class: 'wc-root wc-toast', role: 'status', 'aria-live': 'polite', text: msg });
+    var t = el('div', { class: 'wc-root wc-toast', role: 'status', 'aria-live': 'polite', text: msg }); t.style.bottom = (28 + document.querySelectorAll('.wc-toast').length * 56) + 'px';
     document.body.appendChild(t);
     requestAnimationFrame(function () { t.classList.add('wc-toast-in'); });
     setTimeout(function () { t.classList.remove('wc-toast-in'); setTimeout(function () { t.remove(); }, 300); }, ms || 2200);
@@ -1252,6 +1255,12 @@
     '  font:600 12px/1 var(--wc-sans);letter-spacing:.2px;color:var(--wc-dim);border:1px solid transparent;transition:color .15s,background .15s,border-color .15s;}',
     '.wc-tab:hover{color:var(--wc-ink);background:var(--wc-surface-2);}',
     '.wc-tab.wc-on{color:var(--wc-ink);background:var(--wc-surface-3);box-shadow:inset 0 -2px 0 var(--wc-arc);}',
+    '.wc-tab{position:relative;transition:color 1.2s,box-shadow 1.2s;}',
+    '.wc-tab.wc-pending{color:#4ee0c8;animation:wcPulse 2.4s ease-in-out infinite;}',
+    '.wc-tab.wc-pending::before{content:"";position:absolute;inset:0;border-radius:9px;background:linear-gradient(100deg,transparent 20%,rgba(78,224,200,.28) 50%,transparent 80%);background-size:220% 100%;animation:wcWave 3.7s linear infinite;pointer-events:none;}',
+    '.wc-tab .wc-badge{position:absolute;top:2px;right:2px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:#4ee0c8;color:#06251f;font:700 10px/16px var(--wc-mono);text-align:center;}',
+    '@keyframes wcPulse{0%,100%{box-shadow:inset 0 0 0 rgba(78,224,200,0);}50%{box-shadow:inset 0 0 18px rgba(78,224,200,.45);}}',
+    '@keyframes wcWave{0%{background-position:120% 0;}100%{background-position:-120% 0;}}',
     '.wc-tab .wc-ti{font-size:14px;}',
     '.wc-body{flex:1 1 auto;min-height:0;overflow:auto;padding:16px;scrollbar-width:thin;scrollbar-color:var(--wc-faint) transparent;}',   // min-height:0 lets this scroll inside the max-height-capped, overflow:hidden drawer instead of the tail being clipped (flex-column gotcha)
     '.wc-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:16px 20px;align-items:start;}',
@@ -1285,6 +1294,16 @@
     '  display:flex;align-items:center;gap:9px;opacity:0;transition:opacity .3s cubic-bezier(.2,.8,.2,1),transform .3s cubic-bezier(.2,.8,.2,1);}',
     '.wc-toast::after{content:"";position:absolute;left:0;top:14%;height:72%;width:3px;border-radius:3px;background:var(--wc-arc);box-shadow:0 0 12px var(--wc-arc);}',
     '.wc-toast-in{opacity:1;transform:translateX(-50%) translateY(0) scale(1);}',
+    '.wc-helper-popup{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:2147483610;width:min(560px,calc(100vw - 32px));box-sizing:border-box;padding:14px 16px;color:var(--wc-ink);background:var(--wc-surface);border:1px solid rgba(78,224,200,.38);border-radius:14px;box-shadow:var(--wc-shadow);font:500 13px/1.4 var(--wc-sans);}',
+    '.wc-helper-popup::after{content:"";position:absolute;left:0;top:12%;height:76%;width:3px;border-radius:3px;background:#4ee0c8;box-shadow:0 0 12px #4ee0c8;}',
+    '.wc-helper-popup-kicker{font:700 10px/1.3 var(--wc-mono);letter-spacing:.09em;text-transform:uppercase;color:#4ee0c8;}',
+    '.wc-helper-popup-title{font-weight:700;margin-top:3px;}',
+    '.wc-helper-popup-meta{color:#b8d8d2;font-size:12px;margin-top:2px;}',
+    '.wc-helper-popup-preview{color:var(--wc-dim);font-size:12.5px;margin:8px 0 11px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;}',
+    '.wc-helper-popup-progress{height:4px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:11px;}',
+    '.wc-helper-popup-progress i{display:block;height:100%;background:#4ee0c8;border-radius:999px;transition:width .25s linear;}',
+    '.wc-helper-popup-note{color:#b8d8d2;font-size:11.5px;margin-top:8px;}',
+    '@media (prefers-reduced-motion: reduce){.wc-helper-popup-progress i{transition:none;}.wc-toast{transition:none;}}',
     // ---- buttons ----
     '.wc-btn{appearance:none;background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.01));color:var(--wc-ink);',
     '  border:1px solid var(--wc-line);border-radius:9px;padding:8px 13px;font:600 12px/1 var(--wc-sans);letter-spacing:.2px;',
@@ -1294,6 +1313,9 @@
     '.wc-btn-accent{background:linear-gradient(180deg,#ff9a52,#f4751f);border-color:#ff8a3d;color:#1a0f05;text-shadow:0 1px 0 rgba(255,255,255,.2);}',
     '.wc-btn-accent:hover{box-shadow:0 0 18px -2px rgba(255,138,61,.55);border-color:#ffab6b;}',
     '.wc-mini{padding:5px 9px;font-size:11px;border-radius:7px;}',
+    '.seg{display:flex;background:var(--wc-surface);border:1px solid var(--wc-line);border-radius:9px;overflow:hidden;}',
+    '.seg button{flex:1;background:transparent;color:var(--wc-dim);border:0;padding:9px 4px;font:600 12px/1 var(--wc-sans);cursor:pointer;}',
+    '.seg button.on{background:var(--wc-arc-soft);color:var(--wc-arc);box-shadow:inset 0 -2px 0 var(--wc-arc);}',
     // ---- panels ----
     '.wc-label{display:block;font:600 10px/1 var(--wc-mono);color:var(--wc-dim);margin:14px 0 6px;text-transform:uppercase;letter-spacing:.9px;}',
     '.wc-field{width:100%;box-sizing:border-box;background:var(--wc-surface-2);color:var(--wc-ink);border:1px solid var(--wc-line);',
@@ -2450,6 +2472,14 @@
       body: function (model, sys, user, json) { var b = { model: model, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], stream: false, think: false }; if (json) b.format = 'json'; return JSON.stringify(b); },   // think:false (Qwen3) per Rook
       extract: function (j) { var t = j && j.message && j.message.content; return (typeof t === 'string') ? t.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/^\s+/, '') : t; }   // strip <think> like Rook
     },
+    ahp: {
+      // VS Code Copilot session over AHP. Requires the Weld browser extension
+      // (courier) installed; the page cannot open the loopback socket itself.
+      // Endpoint field = session title to join (blank = first session).
+      label: 'VS Code Copilot session (requires Weld browser extension)', keyHint: 'no key needed', defaultModel: 'gpt-6-luna', noKey: true, defaultEndpoint: '',
+      url: function () { return ''; }, headers: function () { return {}; },
+      body: function () { return ''; }, extract: function () { return null; }
+    },
     localai: {
       label: 'Local \u2014 OpenAI-compatible (LM Studio, llama.cpp, \u2026)', keyHint: 'optional', defaultModel: 'local-model', noKey: true, defaultEndpoint: 'http://localhost:1234',
       url: function (model, key, endpoint) { return (endpoint || 'http://localhost:1234').replace(/\/+$/, '') + '/v1/chat/completions'; },
@@ -2465,7 +2495,7 @@
     cfg.models = cfg.models || {};
     cfg.endpoints = cfg.endpoints || {};
     cfg.instruction = cfg.instruction || '';
-    cfg.interceptAgent = cfg.interceptAgent === true;
+    cfg.interceptAgent = cfg.interceptAgent === true; delete cfg.helperBrokerToken; if (['off','ask','allow'].indexOf(cfg.ahpGateMode) < 0) cfg.ahpGateMode = 'allow'; cfg.ahpGateSeconds = Math.max(5, Math.min(3600, Number(cfg.ahpGateSeconds) || 60)); if (['proceed','decline'].indexOf(cfg.ahpGateTimeout) < 0) cfg.ahpGateTimeout = 'proceed'; cfg.ahpForwardDeliveryOutcomes = cfg.ahpForwardDeliveryOutcomes === true; cfg.showToolCalls = cfg.showToolCalls !== false; cfg.showThoughts = cfg.showThoughts !== false;
     cfg.usePrimer = cfg.usePrimer !== false;
     cfg.maxTokens = Math.max(256, Math.min(32768, Math.floor(Number(cfg.maxTokens) || 4096)));
     return cfg;
@@ -2502,7 +2532,795 @@
     return { cause: 'Request failed.', fix: '' };
   }
   function aiErr(status, body, provider) { var c = classifyAIError(status, body, provider); return c.cause + (c.fix ? ' — ' + c.fix : ''); }
+  // ---- AHP session client (VS Code Copilot) ----------------------------------
+  // Weld speaks AHP itself; the Weld browser extension courier carries frames
+  // because the Perchance page policy forbids loopback sockets in-page.
+  var AHP = { id: null, nextId: 1, pending: {}, listeners: [], clientSeq: 0, session: null, chat: null, connected: false, connecting: null, lastCfg: null, reconnectTimer: null, reconnectDelayMs: 1000, intentionalClose: false };
+  function ahpSend(obj) { window.postMessage({ type: 'weld-socket:send', id: AHP.id, nonce: AHP.courierNonce || null, frame: JSON.stringify(obj) }, location.origin); }
+  function ahpRequest(method, params, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var id = AHP.nextId++;
+      var timer = setTimeout(function () { delete AHP.pending[id]; reject(new Error(method + ' timed out')); }, timeoutMs || 20000);
+      AHP.pending[id] = { resolve: function (v) { clearTimeout(timer); resolve(v); }, reject: function (e) { clearTimeout(timer); reject(e); } };
+      ahpSend({ jsonrpc: '2.0', id: id, method: method, params: params });
+    });
+  }
+  function ahpOnMessage(e) {
+    var d = e.data;
+    if (e.origin !== location.origin || !d) return;
+    if (d.type === 'weld-socket:ready' && d.nonce) { AHP.courierNonce = d.nonce; return; }
+    if (d.type !== 'weld-socket:event' || d.id !== AHP.id) return;
+    if (d.nonce && AHP.courierNonce && d.nonce !== AHP.courierNonce) return;
+    if (d.event === 'open') { if (AHP._openResolve) AHP._openResolve(); return; }
+    if (d.event === 'close' || d.event === 'error' || d.event === 'relay-disconnected' || d.event === 'relay-reconnecting') {
+      var wasConnected = AHP.connected || AHP.connecting;
+      AHP.connected = false; AHP.chat = null; AHP.session = null; AHP.connecting = null;
+      Object.keys(AHP.pending).forEach(function (k) { AHP.pending[k].reject(new Error('AHP relay ' + d.event + (d.code ? ' code ' + d.code : '') + (d.reason ? ': ' + d.reason : '') + (AHP.stage ? ' during ' + AHP.stage : ''))); delete AHP.pending[k]; });
+      if (wasConnected && !AHP.intentionalClose && AHP.lastCfg && !AHP.reconnectTimer) {
+        var wait = d.event === 'relay-reconnecting' && d.delayMs ? Math.max(250, Number(d.delayMs) || 1000) : AHP.reconnectDelayMs;
+        AHP.reconnectDelayMs = Math.min(30000, AHP.reconnectDelayMs * 2);
+        AHP.reconnectTimer = setTimeout(function () {
+          AHP.reconnectTimer = null;
+          ahpConnect(AHP.lastCfg).then(function () { AHP.reconnectDelayMs = 1000; }).catch(function () {
+            if (!AHP.intentionalClose && AHP.lastCfg && !AHP.reconnectTimer) {
+              AHP.reconnectTimer = setTimeout(function () { AHP.reconnectTimer = null; ahpConnect(AHP.lastCfg).catch(function () {}); }, AHP.reconnectDelayMs);
+            }
+          });
+        }, wait);
+      }
+      return;
+    }
+    if (d.event !== 'message') return;
+    var msg; try { msg = JSON.parse(d.data); } catch (err) { return; }
+    if (msg.id != null && !msg.method) {
+      var p = AHP.pending[msg.id]; if (!p) return; delete AHP.pending[msg.id];
+      if (msg.error) p.reject(new Error((msg.error && msg.error.message) || 'AHP rpc error')); else p.resolve(msg.result);
+      return;
+    }
+    if (msg.method === 'action' && msg.params && msg.params.action) {
+      if (msg.params.action.type === 'root/agentsChanged') { var agent = (msg.params.action.agents || []).filter(function (a) { return a && a.provider === 'copilotcli'; })[0]; AHP.models = agent && Array.isArray(agent.models) ? agent.models : []; }
+      AHP.listeners.slice().forEach(function (fn) { try { fn(msg.params); } catch (err) {} });
+    }
+  }
+  function ahpConnect(cfg) {
+    if (cfg && typeof cfg === 'object') AHP.lastCfg = cfg;
+    AHP.intentionalClose = false;
+    var sessionTitle = typeof cfg === 'string' ? cfg : ((cfg && cfg.endpoints || {}).ahp || '');
+    if (AHP.connected && AHP.chat) return Promise.resolve();
+    if (AHP.connecting) return AHP.connecting;
+    AHP.id = 'weld-ahp-' + Math.random().toString(36).slice(2, 10);
+    window.addEventListener('message', ahpOnMessage);
+    AHP.connecting = new Promise(function (resolve, reject) {
+      AHP._openResolve = resolve;
+      setTimeout(function () { reject(new Error('Weld browser extension not responding. Install it, reload this tab, and make sure VS Code is open with the Agent Host running.')); }, 8000);
+      window.postMessage({ type: 'weld-socket:connect', id: AHP.id, nonce: AHP.courierNonce || null, url: 'ws://localhost:51069?tkn=00000000-0000-4000-8000-000000000000' }, location.origin);
+    }).then(function () {
+      return ahpRequest('initialize', { channel: 'ahp-root://', protocolVersions: ['1.1.0', '1.0.0', '0.9.0'], clientId: AHP.id, clientInfo: { name: 'weld-companion', version: '0.1.0' }, initialSubscriptions: ['ahp-root://'] });
+    }).then(function (init) {
+      var rootSnap = init && (init.snapshots || []).filter(function (x) { return x && x.resource === 'ahp-root://'; })[0];
+      var agents = rootSnap && rootSnap.state && rootSnap.state.agents;
+      var agent = Array.isArray(agents) ? agents.filter(function (a) { return a && a.provider === 'copilotcli'; })[0] : null;
+      AHP.models = agent && Array.isArray(agent.models) ? agent.models : [];
+      return ahpRequest('listSessions', { channel: 'ahp-root://', limit: 50 });
+    }).then(function (r) {
+      var items = Array.isArray(r) ? r : ((r && (r.items || r.sessions)) || []); AHP.sessions = items;
+      if (!items.length) throw new Error('No Copilot sessions found on the Agent Host. Start one in VS Code first.');
+      var target = null;
+      var workspace = cfg && cfg.ahpWorkspace ? String(cfg.ahpWorkspace).replace(/\\/g, '/').toLowerCase() : '';
+      if (cfg && cfg.ahpSessionUri) target = items.filter(function (s) { return s.resource === cfg.ahpSessionUri; })[0];
+      if (!target && workspace && cfg.ahpAutoSelect !== false) target = items.filter(function (s) { return (s.workingDirectories || []).some(function (d) { return decodeURIComponent(String(d)).replace(/^file:\/\//, '').replace(/\\/g, '/').toLowerCase().replace(/\/$/, '') === workspace.replace(/\/$/, ''); }); })[0];
+      if (!target && sessionTitle) target = items.filter(function (s) { return (s.title || '').toLowerCase() === String(sessionTitle).toLowerCase(); })[0];
+      if ((!target || cfg.ahpForceCreate) && workspace && (cfg.ahpAutoCreate || cfg.ahpForceCreate)) { cfg.ahpForceCreate = false;
+        var workingDirectory = 'file:///' + String(cfg.ahpWorkspace).replace(/\\/g, '/').replace(/^\/+/, '');
+        AHP.stage = 'resolve session config'; return ahpRequest('resolveSessionConfig', { channel: 'ahp-root://', provider: 'copilotcli', workingDirectory: workingDirectory, config: { isolation: 'folder' } }).then(function (resolved) {
+          var values = (resolved && resolved.values) || {};
+          if (values.isolation && values.isolation !== 'folder') throw new Error('Refusing auto-create: host config isolation is ' + values.isolation);
+          AHP.session = 'ahp-session:/' + ((window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('weld-' + Date.now()));
+          AHP.stage = 'create session'; return ahpRequest('createSession', { channel: AHP.session, provider: 'copilotcli', workingDirectories: [workingDirectory], config: values, progressToken: 'weld-create-' + Date.now() }, 60000);
+        }).then(function () { if (sessionTitle) ahpSend({ jsonrpc: '2.0', method: 'dispatchAction', params: { channel: AHP.session, clientSeq: ++AHP.clientSeq, action: { type: 'session/titleChanged', title: sessionTitle } } }); AHP.stage = 'subscribe created session'; return ahpRequest('subscribe', { channel: AHP.session }); });
+      }
+      if (!target) throw new Error('No matching Copilot session. Set session title, workspace folder, or enable auto-create.');
+      AHP.session = target.resource;
+      return ahpRequest('subscribe', { channel: AHP.session });
+    }).then(function (sub) {
+      var st = sub && sub.snapshot && sub.snapshot.state;
+      AHP.chat = st && (st.defaultChat || (st.chats && st.chats[0] && st.chats[0].resource));
+      if (!AHP.chat) throw new Error('The chosen Copilot session has no chat channel.');
+      return ahpRequest('subscribe', { channel: AHP.chat, view: { turns: 1 } });
+    }).then(function () {
+      AHP.connected = true; AHP.connecting = null; if (!AHP.inbound) { AHP.inbound = {}; AHP.listeners.push(function (env) { if (env.channel !== AHP.chat && env.channel !== AHP.session) return; var a = env.action; if (a.type === 'chat/turnStarted' && a.turnId) AHP.inboundTurn = a.turnId; var tid = a.turnId || AHP.inboundTurn; if (!tid) return; var rec = AHP.inbound[tid] || (AHP.inbound[tid] = { turnId: tid, session: AHP.session, text: '', at: Date.now(), parts: [] }); var part = null; function findPart(id, kind) { for (var i = rec.parts.length - 1; i >= 0; i--) if (rec.parts[i].id === id) return rec.parts[i]; part = { id: id, kind: kind, content: '' }; rec.parts.push(part); return part; } function live() { AI_WORKSPACE.liveParts = rec.parts; aiRenderLive(document.querySelector('#wc-model-chat-live')); }
+        if (a.type === 'chat/responsePart' && a.part && a.part.kind === 'markdown') { rec.text += a.part.content || ''; findPart(a.part.id, 'markdown').content += a.part.content || ''; live(); }
+        else if (a.type === 'chat/responsePart' && a.part && a.part.kind === 'reasoning') { findPart(a.part.id, 'reasoning').content += a.part.content || ''; live(); }
+        else if (a.type === 'chat/reasoning') { findPart(a.partId, 'reasoning').content += a.content || ''; live(); }
+        else if (a.type === 'chat/delta') { rec.text += a.content || ''; findPart(a.partId, 'markdown').content += a.content || ''; live(); }
+        else if (a.type === 'chat/toolCallStart') { part = findPart(a.toolCallId, 'toolCall'); part.status = 'running'; part.content = a.displayName || a.toolName || 'tool'; live(); }
+        else if (a.type === 'chat/toolCallDelta') { part = findPart(a.toolCallId, 'toolCall'); part.status = 'running'; if (a.invocationMessage) part.content = typeof a.invocationMessage === 'string' ? a.invocationMessage : (a.invocationMessage.markdown || part.content); live(); }
+        else if (a.type === 'chat/toolCallReady') { part = findPart(a.toolCallId, 'toolCall'); part.status = a.confirmed ? 'running' : 'waiting'; if (a.toolInput) part.input = String(a.toolInput); live(); }
+        else if (a.type === 'chat/toolCallConfirmed') { part = findPart(a.toolCallId, 'toolCall'); part.status = a.approved === false ? 'denied' : 'running'; live(); }
+        else if (a.type === 'chat/toolCallComplete') { part = findPart(a.toolCallId, 'toolCall'); part.status = a.result && a.result.success === false ? 'failed' : 'done'; if (a.result && a.result.content) part.output = JSON.stringify(a.result.content, null, 2); live(); } else if (a.type === 'chat/turnComplete') { delete AHP.inbound[tid]; if (AHP.inboundTurn === tid) AHP.inboundTurn = null; if (rec.text.trim()) { var dispatched = !!((AHP.dispatched || {})[rec.turnId]); var outcomeReply = !dispatched && helperIsDeliveryOutcomeReply(rec.text, rec.parts || []); var forwardOutcome = helperGateConfig().ahpForwardDeliveryOutcomes === true; var suppressOutcome = outcomeReply && !forwardOutcome; var streamState = dispatched ? 'Weld-started reply' : suppressOutcome ? 'Delivery outcome \u00b7 not forwarded' : 'Waiting before Helper sees this'; var streamLog = gget('ahpStream', []) || []; if (!streamLog.some(function (x) { return x.turnId === rec.turnId; })) { streamLog.push({ turnId: rec.turnId, text: rec.text, at: Date.now(), state: streamState, source: dispatched ? 'weld-started' : 'copilot', session: rec.session || AHP.session || null, sessionLabel: helperSessionLabel(rec.session || AHP.session), parts: (rec.parts || []).map(function (p) { return { kind: p.kind, status: p.status || null, label: p.kind === 'toolCall' ? String(p.content || 'tool').slice(0, 160) : (p.kind === 'reasoning' ? String(p.content || '').slice(0, 160) : null), toolCallId: p.kind === 'toolCall' ? p.id : null }; }) }); if (streamLog.length > 100) { streamLog = streamLog.slice(-100); toast('Copilot stream trimmed to the newest 100 replies'); } gset('ahpStream', streamLog); } helperEvent('reply', { turnId: rec.turnId, source: dispatched ? 'weld-started' : 'copilot', state: dispatched ? 'weld-started' : suppressOutcome ? 'delivery-outcome-not-forwarded' : 'waiting' }, suppressOutcome ? 'delivery-outcome-not-forwarded' : null); AI_WORKSPACE.liveParts = rec.parts; aiRenderLive(document.querySelector('#wc-model-chat-live')); if (!dispatched && !suppressOutcome) helperGate({ turnId: rec.turnId, text: rec.text, waitForReply: false, source: 'copilot', session: rec.session || AHP.session || null, sessionLabel: helperSessionLabel(rec.session || AHP.session) }); } } }); }
+    }).catch(function (err) {
+      AHP.connecting = null; AHP.connected = false;
+      throw err;
+    });
+    return AHP.connecting;
+  }
+  function ahpPendingBadge() { var q = gget('ahpPending', []) || []; document.querySelectorAll('.wc-tab[data-tab="tools"]').forEach(function (t) { t.classList.toggle('wc-pending', q.length > 0); var b = t.querySelector('.wc-badge'); if (q.length && !b) { b = el('span', { class: 'wc-badge' }); t.appendChild(b); } if (b) { b.textContent = q.length; b.style.display = q.length ? '' : 'none'; } }); }
+  // ---- Copilot <-> Perchance Helper whole-product path --------------------
+  // Broker deliveries and inbound Copilot replies share one gate, one serial
+  // delivery queue, one event log, and one Helper confirmation routine.
+  // Secrets, message text, and Helper replies are never written to console.
+  var HELPER_BROKER_URL = 'http://127.0.0.1:8791';
+  var HELPER_SECRET_KEY = 'weldCompanionPrivate:helperBrokerTokenV1';
+  var HELPER_TAB_ID = (function () {
+    try {
+      var id = sessionStorage.getItem('weldHelperTabId');
+      if (!id) { id = 'tab-' + ((window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)); sessionStorage.setItem('weldHelperTabId', id); }
+      return id;
+    } catch (e) { return 'tab-' + Date.now() + '-' + Math.random().toString(36).slice(2); }
+  })();
+  var HELPER_STATE = { started: false, polling: false, backoffMs: 1000, queue: Promise.resolve(), claims: {}, timers: {}, renewals: {}, ackTimers: {}, submissions: {}, leaderInterval: null, status: 'not started', originated: null, overflowToastAt: 0, uiRender: null, uiRenderTimer: null, popupEl: null, popupTimer: null, popupDismissed: {}, popupCurrentId: null, popupKeyHandler: null };
+
+  function helperBrokerToken() {
+    try {
+      var token = GM_getValue(HELPER_SECRET_KEY, '');
+      if (token) return String(token);
+      // One-time migration out of the shared ai config (r1 stored it there).
+      var raw = gget('ai', {}) || {};
+      if (raw.helperBrokerToken) {
+        token = String(raw.helperBrokerToken);
+        GM_setValue(HELPER_SECRET_KEY, token);
+        delete raw.helperBrokerToken; gset('ai', raw);
+        return token;
+      }
+    } catch (e) {}
+    return '';
+  }
+  function helperSetBrokerToken(token) {
+    try {
+      if (token) GM_setValue(HELPER_SECRET_KEY, String(token)); else GM_deleteValue(HELPER_SECRET_KEY);
+      var raw = gget('ai', {}) || {};
+      if (raw.helperBrokerToken) { delete raw.helperBrokerToken; gset('ai', raw); }
+      return true;
+    } catch (e) { return false; }
+  }
+  function helperBrokerEnabled() { return gget('ahpBrokerConsumerEnabled', false) === true; }
+  function helperSetBrokerEnabled(on) { gset('ahpBrokerConsumerEnabled', on === true); }
+  function helperGateConfig() {
+    var cfg = aiConfig();
+    delete cfg.helperBrokerToken;
+    if (['off', 'ask', 'allow'].indexOf(cfg.ahpGateMode) < 0) cfg.ahpGateMode = 'allow';
+    cfg.ahpGateSeconds = Math.max(5, Math.min(3600, Number(cfg.ahpGateSeconds) || 60));
+    if (['proceed', 'decline'].indexOf(cfg.ahpGateTimeout) < 0) cfg.ahpGateTimeout = 'proceed';
+    cfg.ahpForwardDeliveryOutcomes = cfg.ahpForwardDeliveryOutcomes === true;
+    return cfg;
+  }
+  // r7-pure-helpers:start
+  function helperForwardOutcomeEnabled(cfg) { return !!(cfg && cfg.ahpForwardDeliveryOutcomes === true); }
+  function helperIsDeliveryOutcomeReply(text, parts) {
+    var hasTool = (parts || []).some(function (part) {
+      if (!part || part.kind !== 'toolCall') return false;
+      return /weldSendToHelper|weld_send_to_helper/i.test(String(part.label || part.content || part.toolName || part.name || ''));
+    });
+    if (!hasTool) return false;
+    var raw = String(text || '');
+    var outcome = /(not delivered|was delivered|delivered to (the )?helper|rejected by weld|rejected at (the )?gate|delivery (id|failed|rejected|uncertain|outcome)|submitted (exactly )?once|message was submitted|state\s*[:=]\s*[\"']?(queued|leased|delivered|replied|rejected|failed|uncertain)|waitForReply|correlationId|broker ack|lease (was )?lost|auto-decline)/i;
+    if (!outcome.test(raw)) return false;
+    // A substantive extra request/question gates even when an outcome is
+    // also reported. Strip outcome-only sentences and delivery metadata;
+    // anything meaningful left is not outcome-only.
+    var stripped = raw
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/\{[^}]*\}/g, ' ')
+      .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, ' ')
+      .replace(/\*\*gpt-[^*]+\*\*/gi, ' ')
+      .replace(/^\s*gpt-[\w.-]+\s*$/gim, ' ');
+    var sentences = stripped.split(/(?<=[.!?])\s+|\n+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    var extra = sentences.filter(function (sentence) {
+      if (outcome.test(sentence)) return false;
+      if (/^(delivery id|state|waitForReply|correlationId|gpt-[\w.-]+)\b/i.test(sentence)) return false;
+      return true;
+    }).join(' ');
+    if (/\?/.test(extra)) return false;
+    if (/\b(please|want me to|should i|can you|could you|fix|change|update|add|remove|implement|investigate|check|review|next step|root cause|because|also|however|but)\b/i.test(extra)) return false;
+    return extra.replace(/[^a-z0-9]+/gi, ' ').trim().split(/\s+/).filter(Boolean).length <= 8;
+  }
+  function helperPopupCandidate(list, tabId, dismissed) {
+    var candidates = (list || []).filter(function (rec) {
+      var id = rec && (rec.deliveryId || rec.turnId || rec.id);
+      return rec && id && rec.ownerTab === tabId && (rec.state === 'waiting' || rec.state === 'ack-pending') && !(dismissed && dismissed[id]);
+    }).slice().sort(function (a, b) { return (a.arrivedAt || a.claimedAt || 0) - (b.arrivedAt || b.claimedAt || 0); });
+    return candidates[0] || null;
+  }
+  // r7-pure-helpers:end
+  function helperSessionLabel(session) {
+    var found = (AHP.sessions || []).filter(function (x) { return x && x.resource === session; })[0];
+    if (found && found.title) return found.title;
+    var cfg = aiConfig();
+    return (cfg.endpoints && cfg.endpoints.ahp) || session || null;
+  }
+  function helperId(rec) { return rec && (rec.deliveryId || rec.turnId || rec.id) || null; }
+  function helperScheduleUiRender() {
+    if (!HELPER_STATE.uiRender || HELPER_STATE.uiRenderTimer) return;
+    HELPER_STATE.uiRenderTimer = setTimeout(function () {
+      HELPER_STATE.uiRenderTimer = null;
+      try { if (HELPER_STATE.uiRender) HELPER_STATE.uiRender(); } catch (e) {}
+    }, 100);
+  }
+  function helperEvent(kind, rec, detail) {
+    var events = gget('ahpEvents', []) || [];
+    events.push({ at: Date.now(), kind: kind, id: helperId(rec), deliveryId: rec && rec.deliveryId || null, turnId: rec && rec.turnId || null, toolCallId: rec && rec.toolCallId || null, correlationId: rec && rec.correlationId || null, source: rec && rec.source || null, state: rec && rec.state || null, detail: detail || null, hop: 1 });
+    if (events.length > 300) {
+      events = events.slice(-300);
+      if (Date.now() - HELPER_STATE.overflowToastAt > 60000) { HELPER_STATE.overflowToastAt = Date.now(); toast('Copilot stream event log trimmed to the newest 300 events'); }
+    }
+    gset('ahpEvents', events);
+    helperScheduleUiRender();
+  }
+  function helperPending() { return gget('ahpPending', []) || []; }
+  function helperSavePending(list) {
+    if (list.length > 50) { toast('Pending for Helper is full (50). New messages will be rejected until space is cleared.', 7000); list = list.slice(0, 50); }
+    gset('ahpPending', list); ahpPendingBadge(); helperScheduleUiRender(); if (typeof helperRenderPopup === 'function') helperRenderPopup();
+  }
+  function helperFindPending(id) { return helperPending().filter(function (x) { return helperId(x) === id; })[0] || null; }
+  function helperUpsertPending(rec) {
+    var id = helperId(rec), list = helperPending(), found = false;
+    list = list.map(function (x) { if (helperId(x) === id) { found = true; return rec; } return x; });
+    if (!found) list.push(rec);
+    helperSavePending(list);
+    return rec;
+  }
+  function helperSeen(id) { return (gget('ahpSeenDeliveries', []) || []).indexOf(id) >= 0; }
+  function helperMarkSeen(id) {
+    if (!id || helperSeen(id)) return;
+    var seen = gget('ahpSeenDeliveries', []) || []; seen.push(id); gset('ahpSeenDeliveries', seen.slice(-200));
+  }
+  function helperTabAlive(tabId) {
+    if (!tabId || tabId === HELPER_TAB_ID) return true;
+    var beat = gget('ahpTabHeartbeat:' + tabId, 0);
+    return Date.now() - Number(beat || 0) <= 35000;
+  }
+  function helperBrokerRequest(method, path, body) {
+    var token = helperBrokerToken().trim();
+    if (!token) return Promise.reject(new Error('broker-token-missing'));
+    return new Promise(function (resolve, reject) {
+      GM_xmlhttpRequest({
+        method: method, url: HELPER_BROKER_URL + path, timeout: method === 'GET' ? 35000 : 15000,
+        headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+        data: body ? JSON.stringify(body) : undefined,
+        onload: function (res) {
+          var parsed = null;
+          try { parsed = res.responseText ? JSON.parse(res.responseText) : null; } catch (e) {}
+          resolve({ status: res.status, body: parsed });
+        },
+        onerror: function () { reject(new Error('broker-unreachable')); },
+        ontimeout: function () { reject(new Error('broker-timeout')); }
+      });
+    });
+  }
+  // Checked broker calls: HTTP success alone is not enough; the broker must
+  // confirm the exact delivery and state we asked for.
+  function helperBrokerEventChecked(rec, kind, expectedState) {
+    if (!rec.deliveryId) return Promise.resolve({ status: 0, body: null });
+    return helperBrokerRequest('POST', '/helper/event', { deliveryId: rec.deliveryId, tab: HELPER_TAB_ID, kind: kind, detail: { source: rec.source || 'broker', hop: 1 } }).then(function (res) {
+      if (res.status !== 200 || !res.body || res.body.deliveryId !== rec.deliveryId || (expectedState && res.body.state !== expectedState)) {
+        var err = new Error('broker-event-not-confirmed-' + res.status); err.status = res.status; err.body = res.body; throw err;
+      }
+      return res;
+    });
+  }
+  function helperBrokerEvent(rec, kind) {
+    return helperBrokerEventChecked(rec, kind, null).catch(function () { return null; });
+  }
+  function helperBrokerAckChecked(rec, state, fields) {
+    if (!rec.deliveryId) return Promise.resolve({ status: 0, body: null });
+    var body = { deliveryId: rec.deliveryId, tab: HELPER_TAB_ID, state: state };
+    if (fields && fields.replyText !== undefined) body.replyText = fields.replyText;
+    if (fields && fields.error) body.error = fields.error;
+    return helperBrokerRequest('POST', '/helper/ack', body).then(function (res) {
+      if (res.status !== 200 || !res.body || res.body.deliveryId !== rec.deliveryId || res.body.state !== state) {
+        var err = new Error('broker-ack-not-confirmed-' + res.status); err.status = res.status; err.body = res.body; throw err;
+      }
+      return res;
+    });
+  }
+  function helperNormalize(text) { return String(text || '').replace(/\s+/g, ' ').trim(); }
+  function helperMessagesEl() { return $('#aiAgentMsgsEl') || $('#aiHelperMsgsEl'); }
+  function helperMessageNodes() {
+    var box = helperMessagesEl(); if (!box) return [];
+    return Array.from(box.children || []);
+  }
+  function helperAssistantNodes() {
+    var box = helperMessagesEl(); if (!box) return [];
+    return Array.from(box.querySelectorAll('.aa-md'));
+  }
+  function helperEnsurePanel() {
+    var input = aiAgentInput();
+    var panel = $('#aiAgentPanelEl'), toggle = $('#perchanceConsoleEl button[title="Switch to the AI helper"]') || $('#showAiHelperBtn');
+    if (panel && panel.hidden && toggle) toggle.click();
+    input = aiAgentInput();
+    if (!input || !('value' in input)) throw new Error('Perchance AI input was not found. Open the generator editor and its AI helper.');
+    if (input.disabled || input.readOnly) throw new Error('Perchance AI input is unavailable.');
+    var btn = aiAgentButton();
+    if (!btn) throw new Error('Perchance AI Send button was not found.');
+    return { input: input, button: btn, messages: helperMessagesEl() };
+  }
+  function helperWaitFor(check, timeoutMs) {
+    return new Promise(function (resolve) {
+      var started = Date.now(), done = false, observer = null;
+      function finish(v) { if (done) return; done = true; if (observer) observer.disconnect(); clearInterval(iv); resolve(v); }
+      function tick() { var v; try { v = check(); } catch (e) { v = null; } if (v) finish(v); else if (Date.now() - started >= timeoutMs) finish(null); }
+      var iv = setInterval(tick, 200);
+      var box = helperMessagesEl();
+      if (box && window.MutationObserver) { observer = new MutationObserver(tick); observer.observe(box, { childList: true, subtree: true, characterData: true }); }
+      tick();
+    });
+  }
+  function deliverToHelper(rec) {
+    var text = String(rec.text || '');
+    if (!text.trim()) return Promise.resolve({ state: 'failed', error: 'empty-message' });
+    var ui;
+    try { ui = helperEnsurePanel(); } catch (e) { return Promise.resolve({ state: 'failed', error: String(e.message || e) }); }
+    var draft = String(ui.input.value || '');
+    if (draft.trim() && draft !== text) return Promise.resolve({ state: 'failed', error: 'Helper input already contains an unsent draft; Weld did not overwrite it.' });
+    var baselineNodes = new Set(helperMessageNodes());
+    var baselineAssistants = new Set(helperAssistantNodes());
+    // Lease proof first: the broker must confirm this tab still holds the
+    // delivery as leased before Weld fills or clicks anything.
+    return helperBrokerEventChecked(rec, 'deliver-attempt', rec.deliveryId ? 'leased' : null).then(function () {
+      helperEvent('deliver-attempt', rec);
+      ui.input.value = text;
+      var EventCtor = ui.input.ownerDocument.defaultView.Event;
+      ui.input.dispatchEvent(new EventCtor('input', { bubbles: true }));
+      ui.input.dispatchEvent(new EventCtor('change', { bubbles: true }));
+      if (ui.input.value !== text) return { state: 'failed', error: 'Perchance did not retain the Helper message before Send.' };
+      HELPER_STATE.originated = { text: text, at: Date.now(), hop: 1, deliveryId: rec.deliveryId || null, turnId: rec.turnId || null };
+      AI_NATIVE_DRAFT = { input: ui.input, text: text };
+      try { ui.button.click(); } catch (e) { return { state: 'uncertain', error: 'Send click threw after deliver-attempt; outcome is uncertain.' }; }
+      var wanted = helperNormalize(text);
+      return helperWaitFor(function () {
+        var fresh = helperMessageNodes().filter(function (n) { return !baselineNodes.has(n); });
+        var userNode = fresh.filter(function (n) {
+          var t = helperNormalize(n.textContent);
+          return t === wanted || t.indexOf(wanted) >= 0;
+        })[0];
+        return userNode || null;
+      }, 10000).then(function (userNode) {
+        if (userNode) {
+          HELPER_STATE.submissions[helperId(rec)] = { userNode: userNode, assistantBefore: baselineAssistants, at: Date.now() };
+          return { state: 'delivered' };
+        }
+        var inputNow = aiAgentInput();
+        if (inputNow && String(inputNow.value || '') === text) return { state: 'failed', error: 'Send did not submit the message; it remains in the Helper input.' };
+        return { state: 'uncertain', error: 'Send was clicked but no newly inserted Helper user message with the expected text was confirmed.' };
+      });
+    }).catch(function (err) {
+      if (rec.deliveryId) return { state: 'lease-lost', error: 'Broker did not confirm this tab still holds the lease (' + String(err.message || err) + '); Weld did not click Send.' };
+      return { state: 'failed', error: String(err.message || err) };
+    });
+  }
+  function helperWaitReply(rec) {
+    var sub = HELPER_STATE.submissions[helperId(rec)];
+    if (!sub || !sub.userNode) return Promise.resolve(null);
+    var lastNode = null, last = '', stableSince = 0;
+    return helperWaitFor(function () {
+      if (!sub.userNode.isConnected && sub.userNode.parentNode == null && helperMessageNodes().indexOf(sub.userNode) < 0) return null;
+      var nodes = helperMessageNodes();
+      var userIndex = nodes.indexOf(sub.userNode);
+      var candidates = helperAssistantNodes().filter(function (n) {
+        if (sub.assistantBefore.has(n)) return false;
+        if (userIndex >= 0) {
+          // Assistant node must sit inside/after the submitted user node's
+          // position in the transcript, never before it.
+          var host = n;
+          while (host && nodes.indexOf(host) < 0) host = host.parentNode;
+          if (host && nodes.indexOf(host) < userIndex) return false;
+          if (!host && sub.userNode.compareDocumentPosition) {
+            var pos = sub.userNode.compareDocumentPosition(n);
+            if (!(pos & 4)) return false; // DOCUMENT_POSITION_FOLLOWING
+          }
+        }
+        return true;
+      });
+      var node = candidates.length ? candidates[candidates.length - 1] : null;
+      var candidate = node ? nativeAIReplyText(node) : '';
+      var btn = aiAgentButton();
+      var sendReady = btn && !btn.disabled;
+      if (!node || !candidate || !sendReady) { lastNode = node; last = candidate; stableSince = 0; return null; }
+      if (node !== lastNode || candidate !== last) { lastNode = node; last = candidate; stableSince = Date.now(); return null; }
+      return Date.now() - stableSince >= 1500 ? candidate : null;
+    }, 150000);
+  }
+  function helperClearTimers(id) {
+    if (HELPER_STATE.timers[id]) { clearTimeout(HELPER_STATE.timers[id]); delete HELPER_STATE.timers[id]; }
+    if (HELPER_STATE.renewals[id]) { clearInterval(HELPER_STATE.renewals[id]); delete HELPER_STATE.renewals[id]; }
+  }
+  function helperRemovePending(id) {
+    helperSavePending(helperPending().filter(function (x) { return helperId(x) !== id; }));
+    helperClearTimers(id);
+    if (HELPER_STATE.ackTimers[id]) { clearTimeout(HELPER_STATE.ackTimers[id]); delete HELPER_STATE.ackTimers[id]; }
+    delete HELPER_STATE.claims[id];
+    delete HELPER_STATE.submissions[id];
+  }
+
+  function helperPopupPlain(text) {
+    return String(text || '').replace(/```[a-zA-Z0-9_-]*\n?/g, ' ').replace(/(\*\*|__)(.*?)\1/g, '$2').replace(/`([^`]+)`/g, '$1').replace(/\s+/g, ' ').trim();
+  }
+  function helperDismissPopup(id) {
+    if (id) HELPER_STATE.popupDismissed[id] = true;
+    helperRenderPopup();
+  }
+  function helperRenderPopup() {
+    if (!document.body) return;
+    var pending = helperPending();
+    var liveIds = {};
+    pending.forEach(function (rec) { liveIds[helperId(rec)] = true; });
+    Object.keys(HELPER_STATE.popupDismissed).forEach(function (id) { if (!liveIds[id]) delete HELPER_STATE.popupDismissed[id]; });
+    var rec = helperPopupCandidate(pending, HELPER_TAB_ID, HELPER_STATE.popupDismissed);
+    if (!rec) {
+      if (HELPER_STATE.popupEl) HELPER_STATE.popupEl.remove();
+      HELPER_STATE.popupEl = null; HELPER_STATE.popupCurrentId = null;
+      if (HELPER_STATE.popupTimer) { clearInterval(HELPER_STATE.popupTimer); HELPER_STATE.popupTimer = null; }
+      return;
+    }
+    var id = helperId(rec);
+    var ack = rec.state === 'ack-pending';
+    var key = id + ':' + rec.state + ':' + (rec.lastCallAt ? 'last' : 'wait');
+    if (!HELPER_STATE.popupEl || HELPER_STATE.popupCurrentId !== key) {
+      if (HELPER_STATE.popupEl) HELPER_STATE.popupEl.remove();
+      var titleId = 'wc-helper-popup-title', metaId = 'wc-helper-popup-meta';
+      var actions = ack
+        ? [el('button', { class: 'wc-btn wc-btn-accent', text: 'Retry broker ack only', onclick: function () { helperRetryAck(id); } }),
+           el('button', { class: 'wc-btn', text: 'Dismiss to pending', onclick: function () { helperDismissPopup(id); } })]
+        : [el('button', { class: 'wc-btn wc-btn-accent', text: 'Send now', onclick: function () { helperProcess(helperFindPending(id) || rec, 'send'); } }),
+           el('button', { class: 'wc-btn', text: 'Decline', onclick: function () { helperProcess(helperFindPending(id) || rec, 'reject'); } }),
+           el('button', { class: 'wc-btn', text: 'Dismiss to pending', onclick: function () { helperDismissPopup(id); } })];
+      HELPER_STATE.popupEl = el('div', { class: 'wc-root wc-helper-popup', id: 'wc-helper-popup', role: 'alertdialog', 'aria-live': 'polite', 'aria-labelledby': titleId, 'aria-describedby': metaId }, [
+        el('div', { class: 'wc-helper-popup-kicker', text: ack ? 'Broker acknowledgement pending' : 'Copilot \u2192 Helper' }),
+        el('div', { class: 'wc-helper-popup-title', id: titleId, text: ack ? 'Outcome confirmed locally \u00b7 ack retry only' : 'Copilot wants to message the Helper' }),
+        el('div', { class: 'wc-helper-popup-meta', id: metaId }),
+        el('div', { class: 'wc-helper-popup-preview', text: helperPopupPlain(rec.text).slice(0, 320) }),
+        el('div', { class: 'wc-row' }, actions),
+        ack ? null : el('div', { class: 'wc-helper-popup-progress', 'aria-hidden': 'true' }, [el('i', {})]),
+        el('div', { class: 'wc-helper-popup-note', text: ack ? 'Retry sends only the broker acknowledgement, never the Helper message again.' : 'Dismiss keeps it in Pending for Helper, never lost. Timer decides only if you do nothing.' })
+      ]);
+      HELPER_STATE.popupCurrentId = key;
+      document.body.appendChild(HELPER_STATE.popupEl); // no focus steal
+    }
+    var count = pending.filter(function (x) { return x.ownerTab === HELPER_TAB_ID && (x.state === 'waiting' || x.state === 'ack-pending'); }).length;
+    var meta = HELPER_STATE.popupEl.querySelector('.wc-helper-popup-meta');
+    var bits = [];
+    if (ack) bits.push('Broker ack pending' + (rec.ackState ? ' (' + rec.ackState + ')' : ''));
+    else {
+      var left = Math.max(0, Math.ceil(((rec.expiresAt || Date.now()) - Date.now()) / 1000));
+      bits.push(rec.lastCallAt ? 'Last call before auto-decline' : 'Waiting before Helper sees this');
+      bits.push(left + 's left');
+    }
+    bits.push(count + ' pending'); bits.push('oldest first');
+    if (rec.sessionLabel) bits.push(rec.sessionLabel);
+    if (rec.source) bits.push(rec.source);
+    if (rec.correlationId) bits.push(rec.correlationId);
+    if (meta) meta.textContent = bits.join(' \u00b7 ');
+    var bar = HELPER_STATE.popupEl.querySelector('.wc-helper-popup-progress i');
+    if (bar && !ack) {
+      var total = rec.lastCallAt ? 15000 : Math.max(1000, (rec.gateSeconds || 60) * 1000);
+      var remain = Math.max(0, (rec.expiresAt || Date.now()) - Date.now());
+      bar.style.width = Math.max(0, Math.min(100, remain / total * 100)) + '%';
+    }
+    if (!HELPER_STATE.popupTimer) HELPER_STATE.popupTimer = setInterval(helperRenderPopup, 250);
+  }
+  // Claim-by-id, synchronously, before anything is scheduled. First claim
+  // wins; the saved decision is the one that runs. Only the owning tab acts
+  // while it is alive.
+  function helperClaim(rec, action) {
+    var id = helperId(rec);
+    if (!id || HELPER_STATE.claims[id]) return null;
+    var existing = helperFindPending(id);
+    if (existing) {
+      if (existing.state === 'ack-pending') return null;
+      if (existing.state !== 'waiting') return null;
+      if (existing.ownerTab && existing.ownerTab !== HELPER_TAB_ID && helperTabAlive(existing.ownerTab)) return null;
+      if (existing.deliveryId && existing.ownerTab && existing.ownerTab !== HELPER_TAB_ID && existing.attempted) return null;
+      rec = Object.assign({}, existing, rec, { text: existing.text, waitForReply: existing.waitForReply, source: existing.source });
+    }
+    HELPER_STATE.claims[id] = action;
+    rec.id = id; rec.state = 'claimed'; rec.decision = action; rec.ownerTab = HELPER_TAB_ID; rec.claimedAt = Date.now();
+    helperUpsertPending(rec);
+    if (HELPER_STATE.timers[id]) { clearTimeout(HELPER_STATE.timers[id]); delete HELPER_STATE.timers[id]; }
+    helperEvent('claimed', rec, action);
+    return rec;
+  }
+  function helperRetainAckPending(rec, ackState, fields, err) {
+    var id = helperId(rec);
+    rec.state = 'ack-pending'; rec.ackState = ackState; rec.ackFields = fields || {}; rec.ackError = String(err && err.message || err); rec.ownerTab = HELPER_TAB_ID;
+    helperUpsertPending(rec);
+    helperEvent('ack-pending', rec, ackState);
+    toast('Helper outcome confirmed locally, but broker acknowledgement failed; record retained for ack retry only', 7000);
+    helperScheduleAckRetry(id, 5000);
+  }
+  function helperScheduleAckRetry(id, delay) {
+    if (HELPER_STATE.ackTimers[id]) return;
+    HELPER_STATE.ackTimers[id] = setTimeout(function () {
+      delete HELPER_STATE.ackTimers[id];
+      helperRetryAck(id);
+    }, delay || 5000);
+  }
+  function helperRetryAck(id) {
+    var rec = helperFindPending(id);
+    if (!rec || rec.state !== 'ack-pending') return Promise.resolve(false);
+    if (rec.ownerTab && rec.ownerTab !== HELPER_TAB_ID && helperTabAlive(rec.ownerTab)) return Promise.resolve(false);
+    rec.ownerTab = HELPER_TAB_ID; helperUpsertPending(rec);
+    return helperBrokerAckChecked(rec, rec.ackState, rec.ackFields).then(function () {
+      helperEvent(rec.ackState, rec, 'ack-retry-confirmed');
+      var wasDeliveredWait = rec.ackState === 'delivered' && rec.waitForReply && HELPER_STATE.submissions[id];
+      if (wasDeliveredWait) {
+        rec.state = 'delivered'; helperUpsertPending(rec);
+        return helperWaitReply(rec).then(function (reply) {
+          if (reply) return helperAckFinal(rec, 'replied', { replyText: reply }, 'Helper reply returned to Copilot');
+          return helperAckFinal(rec, 'failed', { error: 'Delivered to Helper, but no stable Helper reply was confirmed before timeout.' }, 'Delivered to Helper, but reply was not confirmed');
+        });
+      }
+      helperRemovePending(id);
+      toast('Broker acknowledgement confirmed for Helper delivery');
+      return true;
+    }).catch(function (err) {
+      rec.ackError = String(err.message || err); helperUpsertPending(rec);
+      helperScheduleAckRetry(id, 15000);
+      return false;
+    });
+  }
+  // Final ack with a few inline retries, then retained ack-pending.
+  // Success toast/removal happen only after checked broker confirmation.
+  function helperAckFinal(rec, state, fields, successToast, attempt) {
+    attempt = attempt || 0;
+    rec.state = state;
+    return helperBrokerAckChecked(rec, state, fields).then(function () {
+      helperEvent(state, rec, 'ack-confirmed');
+      helperRemovePending(helperId(rec));
+      if (successToast) toast(successToast, state === 'uncertain' || state === 'failed' ? 7000 : undefined);
+      return true;
+    }).catch(function (err) {
+      if (attempt < 3 && rec.deliveryId) {
+        return new Promise(function (resolve) { setTimeout(resolve, 1000 * Math.pow(2, attempt)); }).then(function () {
+          return helperAckFinal(rec, state, fields, successToast, attempt + 1);
+        });
+      }
+      helperRetainAckPending(rec, state, fields, err);
+      return false;
+    });
+  }
+  function helperProcess(rec, action) {
+    var claimed = helperClaim(rec, action);
+    if (!claimed) return Promise.resolve(false);
+    rec = claimed;
+    var id = helperId(rec);
+    HELPER_STATE.queue = HELPER_STATE.queue.then(function () {
+      var saved = helperFindPending(id);
+      if (!saved || saved.state !== 'claimed' || saved.ownerTab !== HELPER_TAB_ID) return false;
+      var decision = saved.decision || action;
+      rec = Object.assign({}, saved);
+      if (decision === 'reject') {
+        helperEvent('rejected', rec, 'gate-decision');
+        return helperAckFinal(rec, 'rejected', { error: 'Rejected by Weld gate.' }, 'Copilot message declined; nothing was sent to Helper');
+      }
+      helperEvent('gate', rec, 'send-decision');
+      rec.attempted = true; helperUpsertPending(rec);
+      return deliverToHelper(rec).then(function (outcome) {
+        rec.state = outcome.state; helperEvent(outcome.state, rec, outcome.error || null);
+        if (outcome.state === 'lease-lost') {
+          helperRemovePending(id);
+          toast('Helper delivery lease was lost before Send; Weld did not click Send', 7000);
+          return false;
+        }
+        if (outcome.state !== 'delivered') {
+          return helperAckFinal(rec, outcome.state, { error: outcome.error || outcome.state },
+            outcome.state === 'uncertain' ? 'Helper delivery uncertain — check the Helper before resending' : 'Helper delivery failed; nothing was confirmed sent');
+        }
+        return helperBrokerAckChecked(rec, 'delivered').then(function () {
+          helperEvent('delivered', rec, 'ack-confirmed');
+          if (!rec.waitForReply) { helperRemovePending(id); toast('Copilot message delivered to Helper'); return true; }
+          rec.state = 'delivered'; helperUpsertPending(rec);
+          return helperWaitReply(rec).then(function (reply) {
+            if (reply) return helperAckFinal(rec, 'replied', { replyText: reply }, 'Helper reply returned to Copilot');
+            return helperAckFinal(rec, 'failed', { error: 'Delivered to Helper, but no stable Helper reply was confirmed before timeout.' }, 'Delivered to Helper, but reply was not confirmed');
+          });
+        }).catch(function (err) {
+          helperRetainAckPending(rec, 'delivered', {}, err);
+          return false;
+        });
+      });
+    }).catch(function () { toast('Helper delivery processing failed safely; check Pending for Helper', 7000); });
+    return HELPER_STATE.queue;
+  }
+  function helperArmTimer(rec) {
+    var id = helperId(rec);
+    if (!id) return;
+    if (rec.ownerTab && rec.ownerTab !== HELPER_TAB_ID) return;
+    if (HELPER_STATE.timers[id]) clearTimeout(HELPER_STATE.timers[id]);
+    if (rec.deliveryId && !HELPER_STATE.renewals[id]) {
+      HELPER_STATE.renewals[id] = setInterval(function () {
+        var cur = helperFindPending(id);
+        if (!cur || cur.state !== 'waiting' || cur.ownerTab !== HELPER_TAB_ID) { helperClearTimers(id); return; }
+        helperBrokerEventChecked(cur, 'gate', 'leased').catch(function (err) {
+          if (err && err.status === 409) {
+            var now = helperFindPending(id);
+            if (now && now.state === 'waiting') {
+              helperEvent('lease-lost', now, 'gate-renewal-409');
+              helperRemovePending(id);
+              toast('Helper delivery lease was lost while waiting; it will not be sent by this tab', 7000);
+            }
+          }
+        });
+      }, 10000);
+    }
+    var delay = Math.max(0, (rec.expiresAt || Date.now()) - Date.now());
+    HELPER_STATE.timers[id] = setTimeout(function () {
+      var cur = helperFindPending(id);
+      if (!cur || cur.state !== 'waiting' || cur.ownerTab !== HELPER_TAB_ID) return;
+      var timeoutMode = cur.gateTimeout || helperGateConfig().ahpGateTimeout;
+      if (timeoutMode === 'decline' && !cur.lastCallAt) {
+        cur.lastCallAt = Date.now(); cur.expiresAt = Date.now() + 15000;
+        delete HELPER_STATE.popupDismissed[id]; // last call resurfaces popup
+        helperUpsertPending(cur);
+        helperEvent('last-call', cur, 'auto-decline-in-15s');
+        helperRenderPopup();
+        helperArmTimer(cur); return;
+      }
+      helperEvent('timer-expired', cur, timeoutMode);
+      helperProcess(cur, timeoutMode === 'decline' ? 'reject' : 'send');
+    }, delay);
+  }
+  function helperGate(rec) {
+    var cfg = helperGateConfig();
+    rec.id = helperId(rec) || ('helper-' + Date.now());
+    var existing = helperFindPending(rec.id);
+    if (existing) return Promise.resolve(false);
+    rec.state = 'waiting'; rec.arrivedAt = rec.arrivedAt || Date.now(); rec.hop = 1; rec.ownerTab = HELPER_TAB_ID;
+    rec.gateMode = cfg.ahpGateMode; rec.gateSeconds = cfg.ahpGateSeconds; rec.gateTimeout = cfg.ahpGateTimeout;
+    if (!rec.sessionLabel) rec.sessionLabel = helperSessionLabel(rec.session || AHP.session);
+    helperEvent('gate', rec, cfg.ahpGateMode);
+    if (cfg.ahpGateMode === 'off') return helperProcess(rec, 'reject');
+    if (cfg.ahpGateMode === 'allow') return helperProcess(rec, 'send');
+    var pending = helperPending();
+    if (pending.length >= 50) {
+      rec.state = 'failed'; helperEvent('failed', rec, 'pending-full');
+      return helperAckFinal(rec, 'failed', { error: 'Pending for Helper is full (50).' }, 'Pending for Helper is full; Copilot message rejected');
+    }
+    rec.expiresAt = Date.now() + cfg.ahpGateSeconds * 1000;
+    pending.push(rec); helperSavePending(pending);
+    helperRenderPopup();
+    helperArmTimer(rec);
+    return Promise.resolve(true);
+  }
+  function helperRehydratePending() {
+    helperPending().forEach(function (rec) {
+      if (rec.state === 'waiting' && !rec.gateTimeout) { var cfg = helperGateConfig(); rec.gateMode = rec.gateMode || 'ask'; rec.gateSeconds = rec.gateSeconds || cfg.ahpGateSeconds; rec.gateTimeout = cfg.ahpGateTimeout; helperUpsertPending(rec); }
+      if (rec.state === 'waiting' && rec.ownerTab === HELPER_TAB_ID) helperArmTimer(rec);
+      if (rec.state === 'ack-pending') helperScheduleAckRetry(helperId(rec), 1000);
+    });
+    ahpPendingBadge(); helperRenderPopup();
+  }
+  function helperLeader() {
+    var now = Date.now(), leader = gget('ahpBrokerLeader', null);
+    if (!leader || leader.tabId === HELPER_TAB_ID || now - leader.at > 35000) {
+      gset('ahpBrokerLeader', { tabId: HELPER_TAB_ID, at: now }); return true;
+    }
+    return false;
+  }
+  function helperPollOnce() {
+    if (!helperBrokerEnabled()) { HELPER_STATE.status = 'broker consumer disabled; enable it only after checking for stale queued deliveries'; return Promise.resolve(); }
+    if (!helperLeader()) { HELPER_STATE.status = 'another Weld tab is polling the Helper broker'; return Promise.resolve(); }
+    return helperBrokerRequest('GET', '/helper/next?tab=' + encodeURIComponent(HELPER_TAB_ID)).then(function (res) {
+      if (res.status === 204) { HELPER_STATE.status = 'connected; waiting for Copilot Helper tool calls'; HELPER_STATE.backoffMs = 1000; return; }
+      if (res.status === 401) { HELPER_STATE.status = 'broker token rejected; copy it again from VS Code'; throw new Error('broker-unauthorized'); }
+      if (res.status !== 200 || !res.body || !res.body.deliveryId) throw new Error('broker-bad-response-' + res.status);
+      HELPER_STATE.status = 'connected; delivery received'; HELPER_STATE.backoffMs = 1000;
+      var d = res.body;
+      var existing = helperFindPending(d.deliveryId);
+      if (existing && existing.state === 'waiting' && !existing.attempted) {
+        // Lease moved to this tab after the previous owner went silent.
+        existing.ownerTab = HELPER_TAB_ID; helperUpsertPending(existing); helperArmTimer(existing);
+        helperEvent('lease-takeover', existing, 'waiting');
+        return;
+      }
+      if (helperSeen(d.deliveryId) || existing) {
+        helperEvent('duplicate', { deliveryId: d.deliveryId, source: 'broker', state: 'duplicate' });
+        var dup = existing || { deliveryId: d.deliveryId, text: d.text, waitForReply: d.waitForReply === true, source: 'broker', state: 'claimed', ownerTab: HELPER_TAB_ID };
+        return helperAckFinal(dup, 'uncertain', { error: 'Duplicate deliveryId already seen by Weld; not resent.' }, 'Duplicate Helper delivery was not resent');
+      }
+      helperMarkSeen(d.deliveryId);
+      return helperGate({ deliveryId: d.deliveryId, text: d.text, waitForReply: d.waitForReply === true, correlationId: d.correlationId || null, source: 'broker', session: AHP.session || null, sessionLabel: helperSessionLabel(AHP.session) });
+    });
+  }
+  function helperBrokerLoop() {
+    if (HELPER_STATE.polling) return;
+    HELPER_STATE.polling = true;
+    (function next() {
+      if (!HELPER_STATE.started) { HELPER_STATE.polling = false; return; }
+      if (!helperBrokerEnabled()) {
+        HELPER_STATE.status = 'broker consumer disabled; enable it only after checking for stale queued deliveries';
+        setTimeout(next, 5000); return;
+      }
+      if (!helperBrokerToken().trim()) {
+        HELPER_STATE.status = 'broker token not set';
+        setTimeout(next, 5000); return;
+      }
+      helperPollOnce().then(function () { setTimeout(next, 250); }).catch(function () {
+        HELPER_STATE.status = 'broker unreachable; retrying with backoff';
+        var wait = HELPER_STATE.backoffMs;
+        HELPER_STATE.backoffMs = Math.min(30000, HELPER_STATE.backoffMs * 2);
+        setTimeout(next, wait);
+      });
+    })();
+  }
+  function helperBrokerStart() {
+    if (HELPER_STATE.started) return;
+    HELPER_STATE.started = true;
+    if (!HELPER_STATE.popupKeyHandler) {
+      HELPER_STATE.popupKeyHandler = function (e) {
+        if (e.key !== 'Escape' || !HELPER_STATE.popupEl || !HELPER_STATE.popupCurrentId) return;
+        e.preventDefault(); e.stopPropagation();
+        helperDismissPopup(String(HELPER_STATE.popupCurrentId).split(':')[0]);
+      };
+      document.addEventListener('keydown', HELPER_STATE.popupKeyHandler, true);
+    }
+    gset('ahpTabHeartbeat:' + HELPER_TAB_ID, Date.now());
+    helperRehydratePending();
+    HELPER_STATE.leaderInterval = setInterval(function () {
+      gset('ahpTabHeartbeat:' + HELPER_TAB_ID, Date.now());
+      if (helperLeader()) gset('ahpBrokerLeader', { tabId: HELPER_TAB_ID, at: Date.now() });
+    }, 10000);
+    helperBrokerLoop();
+  }
+  function helperBrokerStop() {
+    HELPER_STATE.started = false;
+    HELPER_STATE.polling = false;
+    if (HELPER_STATE.leaderInterval) { clearInterval(HELPER_STATE.leaderInterval); HELPER_STATE.leaderInterval = null; }
+    Object.keys(HELPER_STATE.timers).forEach(function (id) { clearTimeout(HELPER_STATE.timers[id]); });
+    Object.keys(HELPER_STATE.renewals).forEach(function (id) { clearInterval(HELPER_STATE.renewals[id]); });
+    Object.keys(HELPER_STATE.ackTimers).forEach(function (id) { clearTimeout(HELPER_STATE.ackTimers[id]); });
+    HELPER_STATE.timers = {}; HELPER_STATE.renewals = {}; HELPER_STATE.ackTimers = {};
+  }
+  function ahpTurn(cfg, sys, user, emit, cb, onPart) { if (AHP.busy) { AHP.queue = AHP.queue || []; AHP.queue.push([cfg, sys, user, emit, cb, onPart]); toast('Copilot turn queued (' + AHP.queue.length + ')'); return; } AHP.busy = true; var _cb = cb; cb = function (err, val) { AHP.busy = false; _cb(err, val); var next = (AHP.queue || []).shift(); if (next) ahpTurn.apply(null, next); };
+    var sessionTitle = (cfg.endpoints || {}).ahp || '';
+    var model = (cfg.models || {}).ahp || '';
+    var text = sys ? (sys + '\n\n' + user) : user;
+    ahpConnect(cfg).then(function () {
+      var turnId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('turn-' + Date.now()); AHP.dispatched = AHP.dispatched || {}; AHP.dispatched[turnId] = true;
+      var full = '', done = false, parts = [], chars = 0;
+      function txt(x){return typeof x==='string'?x:(x&&typeof x.markdown==='string'?x.markdown:(x&&typeof x.content==='string'?x.content:(x&&x.pastTenseMessage?txt(x.pastTenseMessage):'')));}
+      function push(part){if(parts.length>=200||chars>200000)return;chars+=(part.content||'').length;parts.push(part);if(onPart)try{onPart(parts);}catch(e){}}
+      function append(id,kind,content){var part=null;for(var i=parts.length-1;i>=0;i--)if(parts[i].id===id){part=parts[i];break;}if(!part){part={id:id,kind:kind,content:''};push(part);}if(chars>200000)return;part.content+=content||'';chars+=(content||'').length;if(onPart)try{onPart(parts);}catch(e){}}
+      function tool(a,status,label){var part=null;for(var i=parts.length-1;i>=0;i--)if(parts[i].id===a.toolCallId){part=parts[i];break;}if(!part){part={id:a.toolCallId,kind:'toolCall',content:''};push(part);}part.status=status;if(label)part.content=label;if(a.toolInput)part.input=String(a.toolInput);if(a.result&&a.result.content)part.output=JSON.stringify(a.result.content,null,2);var budget=20000;for(var bi=parts.length-1;bi>=0;bi--){var bp=parts[bi];if(bp.kind!=='toolCall')continue;var need=(bp.input||'').length+(bp.output||'').length;if(budget===20000||need<=budget){budget=Math.max(0,budget-need);}else{bp.input='';bp.output='';bp.evicted=true;}}if(onPart)try{onPart(parts);}catch(e){}}
+      function finish(err, val) {
+        if (done) return; done = true;
+        AHP.listeners = AHP.listeners.filter(function (f) { return f !== fn; });
+        cb(err, val);
+      }
+      function fn(env) {
+        if (env.channel !== AHP.chat) return;
+        var a = env.action;
+        if (a.turnId !== turnId) return;
+        if (a.type === 'chat/turnStarted' && env.rejectionReason) finish(new Error('Turn rejected: ' + env.rejectionReason), null);
+        else if (a.type === 'chat/responsePart' && a.part && a.part.kind === 'markdown') { append(a.part.id,'markdown',a.part.content||''); full += a.part.content || ''; if (emit) emit(a.part.content || ''); }
+        else if (a.type === 'chat/responsePart' && a.part && a.part.kind === 'reasoning') append(a.part.id,'reasoning',a.part.content||'');
+        else if (a.type === 'chat/reasoning') append(a.partId,'reasoning',a.content||'');
+        else if (a.type === 'chat/delta') { append(a.partId,'markdown',a.content||''); full += a.content || ''; if (emit) emit(a.content || ''); }
+        else if (a.type === 'chat/toolCallStart') tool(a,'running',(a.displayName||a.toolName||'tool'));
+        else if (a.type === 'chat/toolCallDelta') tool(a,'running',txt(a.invocationMessage)||undefined);
+        else if (a.type === 'chat/toolCallReady') tool(a,a.confirmed?'running':'waiting',txt(a.invocationMessage)||txt(a.intention)||undefined);
+        else if (a.type === 'chat/toolCallConfirmed') tool(a,a.approved?'running':'denied');
+        else if (a.type === 'chat/toolCallComplete') tool(a,(a.result&&(a.result.success===false||a.result.error))?'failed':'done',txt(a.result&&a.result.pastTenseMessage)||undefined);
+        else if (a.type === 'chat/responsePart' && a.part) push({id:a.part.id||('omitted-'+parts.length),kind:'omitted',content:a.part.kind||'unknown'});
+        else if (a.type === 'chat/turnComplete') finish(full ? null : new Error('The session returned no text.'), full || null);
+        else if (a.type === 'chat/turnCancelled') finish(new Error('Turn cancelled.'), null);
+        else if (a.type === 'chat/error') finish(new Error((a.part && a.part.error && a.part.error.message) || 'Agent error.'), null);
+      }
+      AHP.listeners.push(fn);
+      ahpSend({ jsonrpc: '2.0', method: 'dispatchAction', params: { channel: AHP.chat, clientSeq: ++AHP.clientSeq, action: { type: 'chat/turnStarted', turnId: turnId, startedAt: new Date().toISOString(), message: model ? { text: text, origin: { kind: 'user' }, model: { id: model } } : { text: text, origin: { kind: 'user' } } } } });
+    }).catch(function (err) { cb(String((err && err.message) || err), null); });
+  }
   function callOwnAI(cfg, sys, user, cb, json, maxTokens, temperature) {
+    if (cfg.provider === 'ahp') return ahpTurn(cfg, sys, user, null, cb);
     var p = PROVIDERS[cfg.provider]; if (!p) return cb('Unknown provider', null);
     var key = (cfg.keys || {})[cfg.provider]; if (!key && !p.noKey) return cb('No API key set for ' + p.label, null);
     var endpoint = (cfg.endpoints || {})[cfg.provider] || p.defaultEndpoint;
@@ -2593,7 +3411,8 @@
   }
   // Stream a completion: emit(delta) per token chunk, then cb(null, fullText). GM_xmlhttpRequest
   // delivers responseText cumulatively in onprogress; we parse only newly-completed SSE lines.
-  function callOwnAIStream(cfg, sys, user, json, maxTokens, temperature, emit, cb) {
+  function callOwnAIStream(cfg, sys, user, json, maxTokens, temperature, emit, cb, onPart) {
+    if (cfg.provider === 'ahp') return ahpTurn(cfg, sys, user, emit, cb, onPart);
     var prov = cfg.provider;
     var p = PROVIDERS[prov]; if (!p) return cb('Unknown provider', null);
     var key = (cfg.keys || {})[prov]; if (!key && !p.noKey) return cb('No API key set for ' + p.label, null);
@@ -2637,7 +3456,7 @@
       });
     } catch (e) { finish(String((e && e.message) || e)); }
   }
-  var AI_WORKSPACE = { prompt: '', response: '', context: 'dsl', status: '', busy: false, sequence: 0, request: null, investigate: false, history: [], chatScope: '' };
+  var AI_WORKSPACE = { prompt: '', response: '', context: 'dsl', status: '', busy: false, sequence: 0, request: null, investigate: false, history: [], chatScope: '', liveParts: [] };
 
   function aiConversationPrompt(prompt, cfg) {
     var scope = JSON.stringify([typeof genName === 'function' ? genName() : '', cfg.provider, (cfg.models || {})[cfg.provider] || '', (cfg.endpoints || {})[cfg.provider] || '']);
@@ -2661,7 +3480,7 @@
     AI_WORKSPACE.sequence++;
     AI_WORKSPACE.request = null; AI_WORKSPACE.busy = false;
     if (request && typeof request.abort === 'function') request.abort();
-    if (clear) { AI_WORKSPACE.prompt = ''; AI_WORKSPACE.response = ''; AI_WORKSPACE.history = []; AI_WORKSPACE.chatScope = ''; }
+    if (clear) { AI_WORKSPACE.prompt = ''; AI_WORKSPACE.response = ''; AI_WORKSPACE.liveParts = []; AI_WORKSPACE.history = []; AI_WORKSPACE.chatScope = ''; }
     AI_WORKSPACE.status = clear ? '' : 'Stopped. Previous reply preserved.';
     refreshAIWorkspace();
   }
@@ -2728,6 +3547,30 @@
     if (!parts.length) return request;
     return parts.join('\n\n') + (typeof AI_CACHE_BREAK === 'string' ? AI_CACHE_BREAK : '\n\n') + request;
   }
+  function aiRenderLive(box) {
+    if (!box) return;
+    var cfg = aiConfig();
+    box.textContent = '';
+    var budget = 20000;
+    for (var bi = AI_WORKSPACE.liveParts.length - 1; bi >= 0; bi--) { var bp = AI_WORKSPACE.liveParts[bi]; if (bp.kind !== 'toolCall') continue; var need = (bp.input || '').length + (bp.output || '').length; bp._showFull = budget === 20000 || need <= budget; if (bp._showFull) budget = Math.max(0, budget - need); }
+    AI_WORKSPACE.liveParts.forEach(function (part) {
+      if (part.kind === 'reasoning' && cfg.showThoughts !== false) {
+        box.appendChild(el('details', { style: { margin: '6px 0', opacity: '0.75' } }, [
+          el('summary', { style: { cursor: 'pointer', color: 'var(--wc-dim,#9aa7b6)' }, text: 'Thought' }),
+          el('div', { style: { whiteSpace: 'pre-wrap', color: 'var(--wc-dim,#9aa7b6)', marginTop: '4px' }, text: part.content })
+        ]));
+      } else if (part.kind === 'toolCall' && cfg.showToolCalls !== false) {
+        var color = part.status === 'failed' || part.status === 'denied' ? '#ff9e92' : (part.status === 'waiting' ? 'var(--wc-gold,#e8c15a)' : 'var(--wc-signal,#4ee0c8)');
+        var children = [el('summary', { style: { cursor: 'pointer', color: color }, text: '[' + part.status + '] ' + String(part.content).replace(/\[([^\]]+)\]\((?:file|https?):[^)]+\)/g, '$1') })];
+        if (part.input && part._showFull) children.push(el('div', { class: 'wc-label', style: { marginTop: '6px' }, text: 'Input' }), el('pre', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: '4px 0', padding: '8px', borderRadius: '8px', background: 'var(--wc-surface2,#1a1f28)' }, text: part.input }));
+        if (part.output && part._showFull) children.push(el('div', { class: 'wc-label', style: { marginTop: '6px' }, text: 'Output' }), el('pre', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: '4px 0', padding: '8px', borderRadius: '8px', background: 'var(--wc-surface2,#1a1f28)', maxHeight: '260px', overflow: 'auto' }, text: part.output }));
+        if (part.evicted || (!part._showFull && (part.input || part.output))) children.push(el('div', { class: 'wc-section-note', text: 'Input/output evicted by rolling 20k cap; newest tool usage kept.' }));
+        box.appendChild(el('details', { style: { margin: '6px 0', padding: '8px 10px', border: '1px solid var(--wc-line,rgba(255,255,255,.09))', borderRadius: '9px', background: 'var(--wc-surface,#13171e)' } }, children));
+      } else if (part.kind === 'omitted') {
+        box.appendChild(el('div', { class: 'wc-section-note', text: '[omitted ' + part.content + ' part]' }));
+      }
+    });
+  }
   function refreshAIWorkspace() { if (WC_TAB === 'tools' && $('#wc-body')) renderTab(); }
   function aiAskWorkspace() {
     var cfg = aiConfig(), prompt = String(AI_WORKSPACE.prompt || '').trim();
@@ -2741,20 +3584,21 @@
     }
     if (AI_WORKSPACE.busy) return false;
     var conversationPrompt = aiConversationPrompt(prompt, cfg);
-    AI_WORKSPACE.busy = true;
+    var prevResponse = AI_WORKSPACE.response;
+    AI_WORKSPACE.busy = true; AI_WORKSPACE.liveParts = []; var streamed = false;
     var sequence = ++AI_WORKSPACE.sequence;
     AI_WORKSPACE.status = 'Asking ' + ((PROVIDERS[cfg.provider] || {}).label || cfg.provider) + '\u2026';
     refreshAIWorkspace();
     function complete(err, txt) {
       if (sequence !== AI_WORKSPACE.sequence) return;
       AI_WORKSPACE.busy = false; AI_WORKSPACE.request = null;
-      if (err) { AI_WORKSPACE.status = '\u2717 ' + err; toast(('\u2717 ' + err).slice(0, 110), 6000); }
+      if (err) { AI_WORKSPACE.response = prevResponse; AI_WORKSPACE.status = '\u2717 ' + err; toast(('\u2717 ' + err).slice(0, 110), 6000); }
       else { AI_WORKSPACE.response = String(txt || ''); aiRememberTurn(prompt, AI_WORKSPACE.response); AI_WORKSPACE.status = '\u2713 Reply ready for review. Nothing was changed.'; toast('\u2713 AI reply ready for review'); }
       refreshAIWorkspace();
     }
     try {
       var request = (AI_WORKSPACE.investigate && aiInvestigate(cfg, conversationPrompt, complete)) ||
-        callOwnAI(cfg, aiWorkspaceSystem(cfg), aiWorkspaceUser(conversationPrompt, AI_WORKSPACE.context), complete, false, cfg.maxTokens, 0.4);
+        callOwnAIStream(cfg, aiWorkspaceSystem(cfg), aiWorkspaceUser(conversationPrompt, AI_WORKSPACE.context), false, cfg.maxTokens, 0.4, function(chunk){if(sequence!==AI_WORKSPACE.sequence)return;if(!streamed){streamed=true;AI_WORKSPACE.response='';}AI_WORKSPACE.response+=chunk;var b=$('#wc-model-chat-reply');if(b)b.value=AI_WORKSPACE.response;}, complete, function(parts){if(sequence!==AI_WORKSPACE.sequence)return;AI_WORKSPACE.liveParts=parts;aiRenderLive($('#wc-model-chat-live'));});
       if (AI_WORKSPACE.busy && sequence === AI_WORKSPACE.sequence) AI_WORKSPACE.request = request;
     } catch (err) { complete('Could not start request: ' + err.message, null); }
     return true;
@@ -2828,6 +3672,8 @@
     var keyWrap = el('div', {}), modelWrap = el('div', {});
     var instruction = el('textarea', { class: 'wc-field', rows: '4', placeholder: 'Optional system instruction for the selected provider.' }); instruction.value = cfg.instruction;
     var intercept = el('input', { type: 'checkbox' }); intercept.checked = cfg.interceptAgent;
+    var showTools = el('input', { type: 'checkbox' }); showTools.checked = cfg.showToolCalls;
+    var showThoughts = el('input', { type: 'checkbox' }); showThoughts.checked = cfg.showThoughts;
     var primer = el('input', { type: 'checkbox' }); primer.checked = cfg.usePrimer;
     var maxTokens = el('input', { class: 'wc-field', type: 'number', min: '256', max: '32768', step: '1', value: cfg.maxTokens, 'aria-label': 'Maximum output tokens' });
     function renderProviderFields() {
@@ -2842,17 +3688,64 @@
       key.addEventListener('input', function () { cfg.keys[pk] = key.value; });
       model.addEventListener('input', function () { cfg.models[pk] = model.value; });
       keyWrap.appendChild(el('label', { class: 'wc-label', text: p.label + (p.noKey ? ' \u00b7 API key (optional)' : ' \u00b7 API key (browser storage only)') })); keyWrap.appendChild(key);
-      modelWrap.appendChild(el('label', { class: 'wc-label', text: 'Model' })); modelWrap.appendChild(model);
-      if (p.defaultEndpoint) {
-        var ep = el('input', { class: 'wc-field', type: 'text', placeholder: p.defaultEndpoint, value: cfg.endpoints[pk] || '' });
+      modelWrap.appendChild(el('label', { class: 'wc-label', text: 'Model' })); if (pk === 'ahp') { var sel = el('select', { class: 'wc-field' }); sel.appendChild(el('option', { value: '', text: 'Session default' })); (AHP.models || []).forEach(function (m) { if (!m || !m.id || m.policyState === 'disabled') return; var label = (m.name || m.id) + ' · ' + m.id; if (m._meta && m._meta.discountPercent) label += ' · ' + m._meta.discountPercent + '% off'; sel.appendChild(el('option', { value: m.id, text: label })); }); sel.value = cfg.models[pk] || ''; if (sel.value !== (cfg.models[pk] || '')) sel.appendChild(el('option', { value: cfg.models[pk], text: cfg.models[pk] + ' · not in live list' })); sel.value = cfg.models[pk] || ''; sel.addEventListener('change', function () { cfg.models[pk] = sel.value; }); modelWrap.appendChild(sel); var refresh = el('button', { class: 'wc-btn wc-mini', text: 'Refresh model list', onclick: function () { ahpConnect(cfg).then(renderProviderFields).catch(function (e) { toast(String(e.message || e)); }); } }); modelWrap.appendChild(refresh); modelWrap.appendChild(el('div', { class: 'wc-section-note', text: (AHP.models && AHP.models.length) ? AHP.models.length + ' live models from Agent Host.' : 'Connect once or refresh to load live models from Agent Host.' })); } else modelWrap.appendChild(model);
+      if (p.defaultEndpoint || pk === 'ahp') {
+        var ep = el('input', { class: 'wc-field', type: 'text', placeholder: pk === 'ahp' ? 'Exact Copilot session title, e.g. greeting' : p.defaultEndpoint, value: cfg.endpoints[pk] || '' });
         ep.addEventListener('input', function () { cfg.endpoints[pk] = ep.value; });
-        modelWrap.appendChild(el('label', { class: 'wc-label', text: 'Endpoint' })); modelWrap.appendChild(ep);
-        modelWrap.appendChild(el('div', { class: 'wc-section-note', text: 'Runs on your machine. LM Studio normally uses http://localhost:1234. Ollama may require OLLAMA_ORIGINS=* for browser requests.' }));
+        if (pk !== 'ahp') { modelWrap.appendChild(el('label', { class: 'wc-label', text: 'Endpoint' })); modelWrap.appendChild(ep); modelWrap.appendChild(el('div', { class: 'wc-section-note', text: 'Runs on your machine. LM Studio normally uses http://localhost:1234. Ollama may require OLLAMA_ORIGINS=* for browser requests.' })); }
+        if (pk === 'ahp') {
+          var mode = el('div', { class: 'seg', id: 'sessionmode' });
+          var joinBtn = el('button', { class: 'on', text: 'Join existing' }); joinBtn.dataset.v = 'join';
+          var createBtn = el('button', { text: 'Create new' }); createBtn.dataset.v = 'create';
+          var joinPanel = el('div', { id: 'joinpanel', style: { marginTop: '10px' } });
+          var sessionSel = el('select', { class: 'wc-field', id: 'sessionpick' });
+          sessionSel.appendChild(el('option', { value: '', text: 'Auto-select by workspace / title' }));
+          (AHP.sessions || []).forEach(function (x) { if (!x || !x.resource) return; var dir = ''; try { dir = decodeURIComponent(String((x.workingDirectories || [])[0] || '')).replace(/^file:\/\//, '').replace(/\\/g, '/').replace(/\/$/, ''); } catch (e) { dir = String((x.workingDirectories || [])[0] || ''); } var base = dir ? dir.split('/').filter(Boolean).pop() : ''; var label = (x.title || x.resource) + (base ? ' \u00b7 ' + base : '') + ' \u00b7 ready'; var mod = x.modifiedAt || x.updatedAt || x.lastModified || x.modified; if (mod) { var d = new Date(mod); if (!isNaN(d)) label += ' \u00b7 modified ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } sessionSel.appendChild(el('option', { value: x.resource, text: label })); });
+          sessionSel.value = cfg.ahpSessionUri || '';
+          sessionSel.addEventListener('change', function () { cfg.ahpSessionUri = sessionSel.value; });
+          joinPanel.appendChild(sessionSel);
+          joinPanel.appendChild(el('div', { class: 'wc-section-note', id: 'sessionnote', text: 'Joined by session URI. Title is display only.' }));
+          var autoSel = el('input', { type: 'checkbox' }); autoSel.checked = cfg.ahpAutoSelect !== false;
+          autoSel.addEventListener('change', function () { cfg.ahpAutoSelect = autoSel.checked; });
+          joinPanel.appendChild(el('label', { class: 'wc-check' }, [autoSel, el('span', { class: 'wc-sw' }), el('span', { text: 'Auto-select matching session' })]));
+          joinPanel.appendChild(el('div', { class: 'wc-section-note', text: 'Newest session rooted in the workspace folder below. Manual choice overrides.' }));
+          var createPanel = el('div', { id: 'createpanel', style: { display: 'none', marginTop: '10px', padding: '12px', border: '1px solid var(--wc-signal)', borderRadius: '11px' } });
+          var wsCreate = el('input', { class: 'wc-field', type: 'text', placeholder: 'C:\\Users\\you\\project', value: cfg.ahpWorkspace || '' });
+          var ws = el('input', { class: 'wc-field', type: 'text', placeholder: 'C:\\Users\\you\\project', value: cfg.ahpWorkspace || '' });
+          function syncWorkspace(src, dst) { cfg.ahpWorkspace = src.value; if (dst.value !== src.value) dst.value = src.value; }
+          wsCreate.addEventListener('input', function () { syncWorkspace(wsCreate, ws); });
+          ws.addEventListener('input', function () { syncWorkspace(ws, wsCreate); });
+          var createModel = el('select', { class: 'wc-field' });
+          createModel.appendChild(el('option', { value: '', text: 'Session default' }));
+          (AHP.models || []).forEach(function (m) { if (!m || !m.id || m.policyState === 'disabled') return; var label = (m.name || m.id) + ' \u00b7 ' + m.id; if (m._meta && m._meta.discountPercent) label += ' \u00b7 ' + m._meta.discountPercent + '% off'; createModel.appendChild(el('option', { value: m.id, text: label })); });
+          if (!(AHP.models || []).length) createModel.appendChild(el('option', { value: cfg.models[pk] || '', text: 'Live models load from Agent Host' }));
+          createModel.value = cfg.models[pk] || '';
+          if (createModel.value !== (cfg.models[pk] || '')) { createModel.appendChild(el('option', { value: cfg.models[pk], text: cfg.models[pk] + ' \u00b7 not in live list' })); createModel.value = cfg.models[pk] || ''; }
+          createModel.addEventListener('change', function () { cfg.models[pk] = createModel.value; if (typeof sel !== 'undefined' && sel) sel.value = createModel.value; });
+          function showSessionMode(v) { joinBtn.classList.toggle('on', v === 'join'); createBtn.classList.toggle('on', v === 'create'); joinPanel.style.display = v === 'join' ? 'block' : 'none'; createPanel.style.display = v === 'create' ? 'block' : 'none'; }
+          var createNow = el('button', { class: 'wc-btn wc-btn-accent', id: 'createsession', text: 'Create and join session', onclick: function () { cfg.ahpForceCreate = true; cfg.ahpSessionUri = ''; if (AHP.id) window.postMessage({ type: 'weld-socket:close', id: AHP.id, nonce: AHP.courierNonce || null }, location.origin); AHP.connected = false; AHP.chat = null; AHP.connecting = null; setTimeout(function () { ahpConnect(cfg).then(function () { cfg.ahpSessionUri = AHP.session; AHP.sessions = [{ resource: AHP.session, title: cfg.endpoints.ahp || 'Untitled session', workingDirectories: ['file:///' + String(cfg.ahpWorkspace || '').replace(/\\/g, '/')] }].concat((AHP.sessions || []).filter(function (x) { return x.resource !== AHP.session; })); toast('Created and joined Copilot session'); renderProviderFields(); }).catch(function (e) { toast(String(e.message || e)); }); }, 150); } });
+          var cancelNew = el('button', { class: 'wc-btn', id: 'cancelnew', text: 'Cancel', onclick: function () { showSessionMode('join'); } });
+          createPanel.appendChild(el('label', { class: 'wc-label', text: 'New session title' })); ep.id = 'newtitle'; createPanel.appendChild(ep);
+          createPanel.appendChild(el('label', { class: 'wc-label', text: 'Workspace folder' })); createPanel.appendChild(wsCreate);
+          createPanel.appendChild(el('label', { class: 'wc-label', text: 'Model' })); createPanel.appendChild(createModel);
+          createPanel.appendChild(el('div', { class: 'wc-section-note', text: 'Creates a new session even when another session already matches this workspace. The entered title is applied after creation.' }));
+          createPanel.appendChild(el('div', { class: 'wc-row' }, [createNow, cancelNew]));
+          joinBtn.onclick = function () { showSessionMode('join'); if (!(AHP.sessions || []).length) ahpConnect(cfg).then(renderProviderFields).catch(function () {}); };
+          createBtn.onclick = function () { showSessionMode('create'); };
+          mode.appendChild(joinBtn); mode.appendChild(createBtn);
+          modelWrap.appendChild(el('label', { class: 'wc-label', text: 'Copilot session' })); modelWrap.appendChild(mode); modelWrap.appendChild(joinPanel); modelWrap.appendChild(createPanel);
+          modelWrap.appendChild(el('div', { class: 'wc-section-note', text: 'Joined by session URI, title is display only.' }));
+          modelWrap.appendChild(el('label', { class: 'wc-label', text: 'Workspace folder' })); modelWrap.appendChild(ws);
+          var autoCreate = el('input', { type: 'checkbox' }); autoCreate.checked = !!cfg.ahpAutoCreate;
+          autoCreate.addEventListener('change', function () { cfg.ahpAutoCreate = autoCreate.checked; });
+          modelWrap.appendChild(el('label', { class: 'wc-check' }, [autoCreate, el('span', { class: 'wc-sw' }), el('span', { text: 'Auto-create if none matches' })]));
+          modelWrap.appendChild(el('div', { class: 'wc-section-note', text: 'Resolve config first, never permissive approval mode.' }));
+        }
       }
     }
     provider.addEventListener('change', renderProviderFields);
     function save(quiet) {
-      cfg.provider = provider.value; cfg.instruction = instruction.value; cfg.interceptAgent = intercept.checked; cfg.usePrimer = primer.checked;
+      cfg.provider = provider.value; cfg.instruction = instruction.value; cfg.interceptAgent = intercept.checked; cfg.usePrimer = primer.checked; cfg.showToolCalls = showTools.checked; cfg.showThoughts = showThoughts.checked;
       cfg.maxTokens = Math.max(256, Math.min(32768, Math.floor(Number(maxTokens.value) || 4096)));
       maxTokens.value = cfg.maxTokens;
       if (!gset('ai', cfg)) return false;
@@ -2886,7 +3779,9 @@
       el('label', { class: 'wc-check', style: { marginTop: '10px' } }, [primer, el('span', { class: 'wc-sw' }), el('span', { text: 'Teach the model Perchance (syntax primer + editing rules)' })]),
       el('div', { class: 'wc-section-note', text: 'On by default. It adds about 650 tokens to each request so replies use real Perchance syntax and keep your list names and ids.' }),
       el('label', { class: 'wc-check', style: { marginTop: '10px' } }, [intercept, el('span', { class: 'wc-sw' }), el('span', { text: 'Route Perchance AI Agent sends into this review workspace' })]),
-      el('div', { class: 'wc-section-note', text: 'Off by default. When enabled, Send/Enter uses your selected provider and leaves the native prompt intact. Shift+Enter and touch/mobile Enter remain newlines.' })]);
+      el('div', { class: 'wc-section-note', text: 'Off by default. When enabled, Send/Enter uses your selected provider and leaves the native prompt intact. Shift+Enter and touch/mobile Enter remain newlines.' }),
+      el('label', { class: 'wc-check', style: { marginTop: '10px' } }, [showTools, el('span', { class: 'wc-sw' }), el('span', { text: 'Show tool calls' })]),
+      el('label', { class: 'wc-check', style: { marginTop: '10px' } }, [showThoughts, el('span', { class: 'wc-sw' }), el('span', { text: 'Show thoughts' })])]);
     var settings = el('details', { style: { marginTop: '14px' } });
     settings.open = cfg.provider === 'builtin';
     settings.appendChild(el('summary', { class: 'wc-label', text: 'Model connection and AI settings', style: { cursor: 'pointer', marginBottom: '10px' } }));
@@ -2941,6 +3836,7 @@
       el('button', { class: 'wc-btn', text: 'Clear', onclick: function () { aiStopWorkspace(true); } })
     ]));
     if (AI_WORKSPACE.status) workspace.appendChild(el('div', { class: 'wc-section-note', role: 'status', 'aria-live': 'polite', text: AI_WORKSPACE.status }));
+    var live = el('div', { id: 'wc-model-chat-live', style: { margin: '8px 0', fontFamily: 'ui-monospace,Menlo,Consolas,monospace', fontSize: '12px' } }); aiRenderLive(live); workspace.appendChild(live);
     workspace.appendChild(el('label', { class: 'wc-label', text: 'Model reply (editable for review)', for: 'wc-model-chat-reply' })); workspace.appendChild(response);
     workspace.appendChild(el('div', { class: 'wc-row', style: { marginTop: '8px' } }, [
       el('button', { class: 'wc-btn', text: 'Copy reply', onclick: function () { copyText(response.value); } }),
@@ -2949,6 +3845,244 @@
     ]));
     body.appendChild(workspace);
     body.appendChild(settings);
+    if (cfg.provider === 'ahp') {
+      var pending = gget('ahpPending', []) || [];
+      var gate = el('div', { class: 'wc-card', style: { marginTop: '14px' } });
+      var gateDetails = el('details', {}); gateDetails.open = true;
+      var pendingSummary = el('summary', { class: 'wc-label', text: 'Pending for Helper \u00b7 ' + pending.length, style: { cursor: 'pointer' } }); gateDetails.appendChild(pendingSummary);
+      var modeRow = el('div', { class: 'wc-row' });
+      [['off','Off'],['ask','Ask me'],['allow','Allow']].forEach(function (m) { modeRow.appendChild(el('button', { class: 'wc-btn' + ((cfg.ahpGateMode || 'allow') === m[0] ? ' wc-btn-accent' : ''), text: m[1], onclick: function () { cfg.ahpGateMode = m[0]; gset('ai', cfg); body.innerHTML = ''; renderAI(body); } })); });
+      gateDetails.appendChild(modeRow);
+      gateDetails.appendChild(el('div', { class: 'wc-section-note', text: 'Ask me shows the floating Copilot \u2192 Helper popup and starts the timer. Allow forwards immediately. Off never forwards.' }));
+      var timer = el('input', { class: 'wc-field', value: String(cfg.ahpGateSeconds || 60), style: { width: '72px', textAlign: 'center' } });
+      timer.addEventListener('change', function () { cfg.ahpGateSeconds = Math.max(5, Math.min(3600, Number(timer.value) || 60)); gset('ai', cfg); });
+      gateDetails.appendChild(el('div', { class: 'wc-row' }, [el('span', { text: 'Ask timer' }), timer, el('span', { text: 'seconds' })]));
+      var timeoutRow = el('div', { class: 'wc-row' });
+      [['proceed','Auto-proceed'],['decline','Last call, then auto-decline']].forEach(function (m) { timeoutRow.appendChild(el('button', { class: 'wc-btn' + ((cfg.ahpGateTimeout || 'proceed') === m[0] ? ' wc-btn-accent' : ''), text: m[1], onclick: function () { cfg.ahpGateTimeout = m[0]; gset('ai', cfg); body.innerHTML = ''; renderAI(body); } })); });
+      gateDetails.appendChild(el('label', { class: 'wc-label', text: 'If timer runs out' })); gateDetails.appendChild(timeoutRow);
+      var forwardOutcomes = el('input', { type: 'checkbox' }); forwardOutcomes.checked = cfg.ahpForwardDeliveryOutcomes === true;
+      var forwardNote = el('div', { class: 'wc-section-note', style: { color: '#b8d8d2' } });
+      function paintForwardOutcomes() { forwardNote.textContent = forwardOutcomes.checked ? 'On: Copilot replies reporting a weld_send_to_helper delivered / rejected / failed outcome enter Pending for Helper like ordinary Copilot replies.' : 'Default off. Copilot replies reporting a weld_send_to_helper delivered / rejected / failed outcome stay in Copilot stream only. Ordinary Copilot replies still go through the gate above.'; }
+      forwardOutcomes.addEventListener('change', function () { cfg.ahpForwardDeliveryOutcomes = forwardOutcomes.checked === true; gset('ai', cfg); paintForwardOutcomes(); });
+      paintForwardOutcomes();
+      gateDetails.appendChild(el('div', { style: { marginTop: '12px', padding: '11px 12px', border: '1px solid rgba(78,224,200,.28)', borderRadius: '11px', background: 'rgba(78,224,200,.05)' } }, [
+        el('label', { class: 'wc-check' }, [forwardOutcomes, el('span', { class: 'wc-sw' }), el('span', { text: 'Forward Copilot delivery-outcome replies to Helper' })]),
+        forwardNote
+      ]));
+      var brokerToken = el('input', { class: 'wc-field', type: 'password', placeholder: helperBrokerToken() ? 'Broker token saved — paste to replace' : 'Paste Helper broker token', value: '', autocomplete: 'new-password' });
+      brokerToken.addEventListener('change', function () {
+        var value = brokerToken.value.trim(); brokerToken.value = '';
+        if (!value) return;
+        toast(helperSetBrokerToken(value) ? 'Helper broker token saved outside shared AI config; field cleared' : 'Helper broker token could not be saved', 7000);
+        body.innerHTML = ''; renderAI(body);
+      });
+      gateDetails.appendChild(el('label', { class: 'wc-label', text: 'Helper broker token (separate userscript storage; not shown again)' })); gateDetails.appendChild(brokerToken);
+      gateDetails.appendChild(el('div', { class: 'wc-row' }, [
+        el('button', { class: 'wc-btn', text: 'Clear broker token', onclick: function () { helperSetBrokerEnabled(false); helperSetBrokerToken(''); brokerToken.value = ''; toast('Helper broker token cleared and consumer disabled'); body.innerHTML = ''; renderAI(body); } })
+      ]));
+      var brokerEnable = el('input', { type: 'checkbox' }); brokerEnable.checked = helperBrokerEnabled();
+      brokerEnable.addEventListener('change', function () {
+        if (brokerEnable.checked) {
+          var ok = !window.confirm || window.confirm('Enable the Helper broker consumer? The first poll can immediately take any stale queued delivery already in the broker, including an old test item. With gate Allow it will be sent to the Helper without another prompt.');
+          if (!ok) { brokerEnable.checked = false; return; }
+        }
+        helperSetBrokerEnabled(brokerEnable.checked);
+        toast(brokerEnable.checked ? 'Helper broker consumer enabled' : 'Helper broker consumer disabled; Weld will not poll the broker', 7000);
+        body.innerHTML = ''; renderAI(body);
+      });
+      gateDetails.appendChild(el('label', { class: 'wc-check', style: { marginTop: '10px' } }, [brokerEnable, el('span', { class: 'wc-sw' }), el('span', { text: 'Enable Helper broker consumer (off by default; first poll can take stale queued deliveries)' })]));
+      gateDetails.appendChild(el('div', { class: 'wc-section-note', text: 'In VS Code run Weld AHP: Copy Helper Broker Token, then paste it here. The field clears after save and the token is not stored in shared AI config. Broker: ' + HELPER_STATE.status + '. Allow is the automatic default once the consumer is enabled; Ask me is the manual option; Off never forwards.' }));
+      var pendingBody = el('div', { id: 'wc-pending-helper-body' });
+      gateDetails.appendChild(pendingBody);
+      function renderPending() {
+        var current = gget('ahpPending', []) || [];
+        pendingSummary.textContent = 'Pending for Helper \u00b7 ' + current.length;
+        pendingBody.innerHTML = '';
+        if (!current.length) pendingBody.appendChild(el('div', { class: 'wc-section-note', text: 'Nothing waiting for Helper.' }));
+        current.slice().reverse().forEach(function (rec) { var item = el('div', { class: 'wc-card', style: { marginTop: '8px' } }); var det = el('details', {}); det.open = true; var sum = el('summary', { text: String(rec.text || '').slice(0, 140) }); if (rec.expiresAt && rec.state === 'waiting') { var cd = el('span', { text: ' \u00b7 ' + Math.max(0, Math.ceil((rec.expiresAt - Date.now()) / 1000)) + 's left' }); sum.appendChild(cd); var iv = setInterval(function () { if (!cd.isConnected) { clearInterval(iv); return; } var left = Math.max(0, Math.ceil((rec.expiresAt - Date.now()) / 1000)); cd.textContent = ' \u00b7 ' + left + 's left'; if (!left) clearInterval(iv); }, 250); } det.appendChild(sum); det.appendChild(el('div', { class: 'wc-section-note', text: (rec.state === 'ack-pending' ? 'Outcome confirmed locally · broker ack pending (' + (rec.ackState || '') + ') — ack retry only, never resend' : rec.state === 'claimed' ? 'Claimed by this tab · ' + (rec.decision || '') : rec.lastCallAt ? 'Last call · Waiting before Helper sees this' : 'Waiting before Helper sees this') + ' · ' + (rec.source || 'copilot') + (rec.sessionLabel ? ' · ' + rec.sessionLabel : '') })); det.appendChild(el('div', { text: rec.text })); item.appendChild(det); item.appendChild(el('div', { class: 'wc-row' }, rec.state === 'ack-pending'
+          ? [el('button', { class: 'wc-btn wc-btn-accent', text: 'Retry broker ack only', onclick: function () { helperRetryAck(rec.deliveryId || rec.turnId || rec.id); } })]
+          : rec.state === 'waiting'
+            ? [el('button', { class: 'wc-btn wc-btn-accent', text: 'Send now', onclick: function () { helperProcess(rec, 'send'); } }), el('button', { class: 'wc-btn', text: 'Decline', onclick: function () { helperProcess(rec, 'reject'); } })]
+            : [])); pendingBody.appendChild(item); });
+        pendingBody.appendChild(el('div', { class: 'wc-row', style: { marginTop: '10px' } }, [el('button', { class: 'wc-btn wc-btn-accent', text: 'Send all to Helper', onclick: function () { (gget('ahpPending', []) || []).filter(function (r) { return r.state === 'waiting'; }).reduce(function (p, r) { return p.then(function () { return helperProcess(r, 'send'); }); }, Promise.resolve()); } }), el('button', { class: 'wc-btn', text: 'Clear pending', onclick: function () { (gget('ahpPending', []) || []).filter(function (r) { return r.state === 'waiting'; }).reduce(function (p, r) { return p.then(function () { return helperProcess(r, 'reject'); }); }, Promise.resolve()); } })]));
+      }
+      renderPending();
+      gate.appendChild(gateDetails); body.appendChild(gate);
+      var stream = el('div', { class: 'wc-card', style: { marginTop: '14px' } });
+      var streamDetails = el('details', {}); streamDetails.open = true;
+      streamDetails.appendChild(el('summary', { class: 'wc-label', text: 'Copilot stream', style: { cursor: 'pointer' } }));
+      var streamBody = el('div', { id: 'wc-copilot-stream-body' });
+      streamDetails.appendChild(streamBody);
+      function helperTimelineOutcome(item) {
+        if (item.outcome === 'Delivery outcome \u00b7 not forwarded') return item.outcome;
+        var finalKinds = { delivered: 'Delivered to Helper', replied: 'Helper replied', rejected: 'Rejected at gate', failed: 'Failed', uncertain: 'Uncertain — not resent', 'lease-lost': 'Lease lost — not sent' };
+        for (var i = item.events.length - 1; i >= 0; i--) {
+          var ev = item.events[i];
+          if (finalKinds[ev.kind]) return finalKinds[ev.kind];
+          if (ev.kind === 'ack-pending') return 'Outcome confirmed locally · broker ack pending';
+          if (ev.kind === 'deliver-attempt') return 'Sending to Helper…';
+          if (ev.kind === 'claimed') return ev.detail === 'reject' ? 'Declining…' : 'Claimed · sending…';
+          if (ev.kind === 'gate') return ev.detail === 'allow' || ev.detail === 'send-decision' ? 'Allowed · sending…' : ev.detail === 'off' ? 'Rejected at gate (Off)' : 'Waiting before Helper sees this';
+          if (ev.kind === 'gate-allow') return 'Allowed · sending…';
+          if (ev.kind === 'gate-off') return 'Rejected at gate (Off)';
+          if (ev.kind === 'timer-expired') return ev.detail === 'proceed' ? 'Timer expired · auto-proceeding…' : 'Timer expired · auto-declining…';
+          if (ev.kind === 'last-call') return 'Last call before auto-decline';
+          if (ev.kind === 'duplicate') return 'Duplicate ignored';
+          if (ev.kind === 'reply') return ev.state === 'weld-started' ? 'Weld-started reply' : ev.state === 'delivery-outcome-not-forwarded' ? 'Delivery outcome \u00b7 not forwarded' : 'Waiting before Helper sees this';
+        }
+        return item.outcome || 'Waiting before Helper sees this';
+      }
+      function helperOutcomeTone(outcome, item) {
+        if (/Delivered|Helper replied|Allowed/.test(outcome)) return '#4ee0c8';
+        if (/Rejected|Failed|Lease lost/.test(outcome)) return '#ff8a3d';
+        if (/Uncertain|ack pending/.test(outcome)) return '#ffcd4d';
+        if (/Waiting|Last call|Timer expired/.test(outcome)) return '#ffcd4d';
+        if (/Weld-started|Duplicate|Delivery outcome/.test(outcome)) return '#8fa3b8';
+        return item && item.source === 'broker' ? '#4ee0c8' : '#b8d8d2';
+      }
+      function helperPlainPreview(text) {
+        return String(text || '')
+          .replace(/```[a-zA-Z0-9_-]*\n?/g, ' ')
+          .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+          .replace(/\[([^\]]+)\]\((?:https?:\/\/|C:\/|\/)[^)]*\)/g, '$1')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+          .replace(/^\s*[-*+]\s+/gm, '')
+          .replace(/(\*\*|__)(.*?)\1/g, '$2')
+          .replace(/`([^`]+)`/g, '$1')
+          .replace(/\s+/g, ' ')
+          .trim();
+      }
+      function helperEventLabel(ev) {
+        var labels = { reply: 'Copilot reply', gate: 'Gate', 'timer-expired': 'Ask timer expired', 'last-call': 'Last call', claimed: 'Claimed', 'deliver-attempt': 'Deliver attempt (lease confirmed)', delivered: 'Delivered', replied: 'Helper replied', rejected: 'Rejected', failed: 'Failed', uncertain: 'Uncertain', 'lease-lost': 'Lease lost', 'ack-pending': 'Broker ack pending', duplicate: 'Duplicate ignored', 'delivery-outcome-not-forwarded': 'Delivery outcome \u00b7 not forwarded' };
+        var label = labels[ev.kind] || ev.kind;
+        if (ev.detail && typeof ev.detail === 'string' && ev.detail !== 'ack-confirmed') label += ' · ' + ev.detail;
+        if (ev.detail === 'ack-confirmed') label += ' · ack confirmed';
+        if (ev.at) label += ' · ' + new Date(ev.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        return label;
+      }
+      function helperDedupeEvents(events) {
+        var sorted = (events || []).slice().sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+        var out = [];
+        sorted.forEach(function (ev) {
+          var prev = out[out.length - 1];
+          if (prev && prev.kind === ev.kind && prev.detail === 'ack-confirmed' && ev.detail === 'ack-confirmed') return;
+          if (prev && prev.kind === ev.kind && ev.detail === 'ack-confirmed' && prev.detail !== 'ack-confirmed') { out[out.length - 1] = ev; return; }
+          if (prev && prev.kind === ev.kind && String(prev.detail || '') === String(ev.detail || '') && Math.abs((ev.at || 0) - (prev.at || 0)) < 2000) return;
+          out.push(ev);
+        });
+        return out;
+      }
+      function renderCopilotStream() {
+        streamBody.innerHTML = '';
+        var timeline = {}, order = [];
+        function ensure(id, at) {
+          if (!id) id = 'event-' + (at || Date.now()) + '-' + order.length;
+          if (!timeline[id]) { timeline[id] = { id: id, at: at || 0, lastAt: at || 0, text: '', parts: [], events: [], outcome: null, correlationId: null, source: null, deliveryId: null, turnId: null }; order.push(id); }
+          if (at && (!timeline[id].at || at < timeline[id].at)) timeline[id].at = at;
+          if (at && at > timeline[id].lastAt) timeline[id].lastAt = at;
+          return timeline[id];
+        }
+        (gget('ahpStream', []) || []).forEach(function (rec) {
+          var item = ensure(rec.turnId || rec.deliveryId || rec.id, rec.at || 0);
+          item.text = rec.text || item.text; item.parts = rec.parts || item.parts;
+          item.outcome = rec.state || item.outcome; item.turnId = rec.turnId || item.turnId;
+          if (rec.correlationId) item.correlationId = rec.correlationId;
+          if (rec.source) item.source = rec.source;
+        });
+        (gget('ahpEvents', []) || []).forEach(function (ev) {
+          var item = ensure(ev.deliveryId || ev.turnId || ev.id, ev.at || 0);
+          item.events.push(ev);
+          if (ev.correlationId) item.correlationId = ev.correlationId;
+          if (ev.source) item.source = ev.source;
+          if (ev.deliveryId) item.deliveryId = ev.deliveryId;
+          if (ev.turnId) item.turnId = ev.turnId;
+        });
+        var items = order.map(function (id) { return timeline[id]; });
+        // Merge broker-only delivery rows into the Copilot turn that reported them.
+        items.slice().forEach(function (broker) {
+          if (!broker.deliveryId || broker.text) return;
+          var brokerOutcome = helperTimelineOutcome(broker);
+          var target = items.filter(function (cand) {
+            if (cand === broker || !cand.text) return false;
+            var text = String(cand.text || '');
+            if (broker.correlationId && text.indexOf(broker.correlationId) >= 0) return true;
+            if (broker.deliveryId && text.indexOf(broker.deliveryId) >= 0) return true;
+            var hasHelperTool = (cand.parts || []).some(function (part) { return part.kind === 'toolCall' && /weldSendToHelper|weld_send_to_helper/i.test(String(part.label || '')); });
+            return hasHelperTool && helperTimelineOutcome(cand) === brokerOutcome && Math.abs((cand.lastAt || 0) - (broker.lastAt || 0)) < 600000;
+          })[0];
+          if (!target) return;
+          target.events = helperDedupeEvents(target.events.concat(broker.events));
+          target.correlationId = target.correlationId || broker.correlationId;
+          target.deliveryId = target.deliveryId || broker.deliveryId;
+          target.source = target.source && target.source !== 'broker' ? target.source : 'copilot · broker';
+          target.at = Math.min(target.at || broker.at, broker.at || target.at);
+          target.lastAt = Math.max(target.lastAt || 0, broker.lastAt || 0);
+          items.splice(items.indexOf(broker), 1);
+        });
+        items.sort(function (a, b) { return (b.lastAt || b.at || 0) - (a.lastAt || a.at || 0); });
+        if (!items.length) {
+          streamBody.appendChild(el('div', { class: 'wc-section-note', text: 'No Copilot replies or Helper deliveries yet.', style: { color: '#b8d8d2' } }));
+          return;
+        }
+        items.forEach(function (item) {
+          item.events = helperDedupeEvents(item.events);
+          var outcome = helperTimelineOutcome(item);
+          var tone = helperOutcomeTone(outcome, item);
+          var when = item.lastAt || item.at;
+          var meta = [item.source, item.correlationId, when ? new Date(when).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null].filter(Boolean).join(' · ');
+          var row = el('div', { class: 'wc-stream-row', style: { display: 'grid', gridTemplateColumns: '18px minmax(0,1fr)', gap: '12px', padding: '11px 0', borderBottom: '1px solid rgba(255,255,255,.07)' } });
+          row.appendChild(el('div', { style: { width: '9px', height: '9px', borderRadius: '50%', background: tone, marginTop: '5px', boxShadow: '0 0 12px ' + tone } }));
+          var main = el('div', { style: { minWidth: '0' } });
+          var head = el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px 8px', alignItems: 'baseline' } });
+          head.appendChild(el('span', { text: outcome, style: { color: tone, font: '700 11px/1.35 var(--wc-mono)', letterSpacing: '.06em', textTransform: 'uppercase' } }));
+          if (meta) head.appendChild(el('span', { text: meta, style: { color: '#b8d8d2', font: '500 11px/1.35 var(--wc-sans)' } }));
+          main.appendChild(head);
+          var plain = helperPlainPreview(item.text);
+          if (plain) {
+            var preview = plain.length > 180 ? plain.slice(0, 180).trim() + '…' : plain;
+            if (plain.length > 180 || String(item.text || '').length > 500) {
+              var textDetails = el('details', { style: { marginTop: '4px' } });
+              textDetails.appendChild(el('summary', { text: preview + '  Show full reply · ' + String(item.text || '').length + ' chars', style: { color: '#eef2f6', font: '500 13px/1.45 var(--wc-sans)', cursor: 'pointer', overflowWrap: 'anywhere' } }));
+              textDetails.appendChild(el('div', { text: item.text, style: { color: '#dbe7f3', font: '500 12.5px/1.55 var(--wc-sans)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', marginTop: '8px', padding: '10px 11px', border: '1px solid rgba(255,255,255,.08)', borderRadius: '9px', background: 'rgba(255,255,255,.025)', maxHeight: '320px', overflow: 'auto' } }));
+              main.appendChild(textDetails);
+            } else {
+              main.appendChild(el('div', { text: preview, style: { color: '#eef2f6', font: '500 13px/1.45 var(--wc-sans)', marginTop: '3px', overflowWrap: 'anywhere' } }));
+            }
+          }
+          var parts = (item.parts || []).filter(function (part) { return part && (part.kind === 'reasoning' || part.kind === 'toolCall'); });
+          if (parts.length) {
+            var partDetails = el('details', { style: { marginTop: '5px' } });
+            partDetails.appendChild(el('summary', { text: 'Thoughts & tools · ' + parts.length, style: { color: '#b8d8d2', font: '600 11px/1.4 var(--wc-sans)', cursor: 'pointer' } }));
+            parts.forEach(function (part) {
+              var label = part.kind === 'reasoning' ? 'Thought' : 'Tool';
+              var detail = helperPlainPreview(part.label || (part.kind === 'toolCall' ? 'tool' : 'Collapsed reasoning'));
+              partDetails.appendChild(el('div', { text: label + (part.status ? ' · ' + part.status : '') + (detail ? ' · ' + detail.slice(0, 220) : ''), style: { color: '#c7d6e4', font: '500 11.5px/1.45 var(--wc-sans)', marginTop: '3px', overflowWrap: 'anywhere' } }));
+            });
+            main.appendChild(partDetails);
+          }
+          if (item.events.length) {
+            var latest = item.events[item.events.length - 1];
+            var eventDetails = el('details', { style: { marginTop: '5px' } });
+            eventDetails.appendChild(el('summary', { text: 'Latest: ' + helperEventLabel(latest) + ' · ' + item.events.length + (item.events.length === 1 ? ' event' : ' events'), style: { color: '#b8d8d2', font: '600 11px/1.4 var(--wc-sans)', cursor: 'pointer' } }));
+            item.events.forEach(function (ev) {
+              eventDetails.appendChild(el('div', { text: '• ' + helperEventLabel(ev), style: { color: '#c7d6e4', font: '500 11.5px/1.45 var(--wc-sans)', marginTop: '3px' } }));
+            });
+            main.appendChild(eventDetails);
+          }
+          row.appendChild(main);
+          streamBody.appendChild(row);
+        });
+      }
+      renderCopilotStream();
+      HELPER_STATE.uiRender = function () {
+        if (!streamBody.isConnected || !pendingBody.isConnected) { HELPER_STATE.uiRender = null; return; }
+        renderPending();
+        renderCopilotStream();
+      };
+      stream.appendChild(streamDetails); body.appendChild(stream);
+    }
+
     body.appendChild(el('div', { class: 'wc-foot' }, [el('div', { class: 'wc-section-note', text: 'API keys remain in this browser and are sent only to the provider you select. Editor changes are explicit and use CodeMirror\u2019s undo history.' })]));
     renderProviderFields();
   }
@@ -3023,6 +4157,7 @@
       if (input.value === AI_NATIVE_DRAFT.text) return false;
       AI_NATIVE_DRAFT = null;
     }
+    if (HELPER_STATE.originated && HELPER_STATE.originated.hop === 1 && prompt === HELPER_STATE.originated.text && Date.now() - HELPER_STATE.originated.at < 600000) { HELPER_STATE.originated = null; return false; }
     if (!cfg.interceptAgent || cfg.provider === 'builtin' || !prompt) return false;
     if (e) { e.stopImmediatePropagation(); e.preventDefault(); }
     if (AI_WORKSPACE.busy) { toast('A request is already running. Stop it before sending another.'); return true; }
@@ -3032,6 +4167,7 @@
   // Current Perchance uses aiAgent* ids; retain the legacy aiHelper* selectors.
   // Interception is opt-in; explicit native drafts bypass it.
   function hookHelperSubmit() {
+    helperBrokerStart();
     var btn = aiAgentButton(), input = aiAgentInput();
     if (btn && !btn.dataset.wcHook) { btn.dataset.wcHook = '1'; btn.addEventListener('click', routeAgentToWorkspace, true); }
     if (input && !input.dataset.wcKeyHook) { input.dataset.wcKeyHook = '1'; input.addEventListener('keydown', function (e) {
